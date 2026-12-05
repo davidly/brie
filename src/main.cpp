@@ -3,6 +3,7 @@
 #include "panes.hpp"
 #include "file_completion.hpp"
 #include "terminal_setup.hpp"
+#include "session.hpp"
 #include <iomanip>
 #include <chrono>
 #include <sys/wait.h>
@@ -308,7 +309,7 @@ class App {
     message = "Editing " + (b().path.empty() ? std::string("[untitled]") : b().path);
  }
  void list() {std::string names;for(size_t i=0;i<buffers.size();++i)names+=std::to_string(i+1)+":"+(buffers[i].path.empty()?"untitled":buffers[i].path)+(buffers[i].dirty()?"*":"")+"  ";message=names;auto s=prompt("Buffer number (see below): ");if(s&&!s->empty()){size_t n=std::stoul(*s);if(n&&n<=buffers.size())views[active]={n-1};}}
- void quit() {for(size_t i=0;i<buffers.size();++i)if(buffers[i].dirty()) {auto s=prompt("Save "+(buffers[i].path.empty()?std::string("untitled"):buffers[i].path)+"? [y/n/c] ");if(!s||(*s!="y"&&*s!="n"))return;if(*s=="y") {views[active].buffer=i;if(!save())return;}}running=false;}
+ void quit() {auto original=views[active].buffer;for(size_t i=0;i<buffers.size();++i)if(buffers[i].dirty()) {auto s=prompt("Save "+(buffers[i].path.empty()?std::string("untitled"):buffers[i].path)+"? [y/n/c] ");if(!s||(*s!="y"&&*s!="n"))return;if(*s=="y") {views[active].buffer=i;if(!save())return;}}views[active].buffer=original;running=false;}
  void help() {const std::vector<std::string> lines={
  "BRIE  -  Brief bindings for the terminal", "", "Alt+E Open   Alt+W Save   Alt+O Save as   Alt+X Exit", "Open prompt: Tab lists matches; Up/Down select; Enter opens.", "Directories end in /; Enter browses; Esc closes the list first.", "Alt+B Buffers   F3, then Arrow: split   F4, then Arrow: close neighbor", "Split Left/Right: side by side; Up/Down: above/below. Alt+F2 Zoom", "F4 keeps this pane focused; no neighbor means nothing is closed.", "Alt+N Next buffer   Alt+- Previous buffer (wrap around)", "F1, then Arrow: switch pane   Alt+Arrows: switch pane", "Alt+Z Shell   F12 Help", "", "Alt+A Exclusive mark   Alt+M Inclusive mark", "Alt+L Line mark   Alt+C Column mark   Alt+H Word mark", "Column marks: arrows can move beyond line ends; blanks copy as spaces.", "Typing inserts at cursor and keeps the mark; it does not replace it.", "Esc Clear mark   Shift+Arrows Extend exclusive mark", "Ctrl+C Copy   Ctrl+X Cut   Ctrl+V / Insert Paste", "Keypad + Copy   Keypad - Cut   Keypad * Undo (application mode)", "No mark: copy/cut the whole current line", "Alt+U / Ctrl+Z Undo   Ctrl+Y Redo   Alt+I Insert/overwrite", "Alt+D Delete line   Alt+K Delete to end of line", "", "Home (Mac: Fn+Left): line start, pane top, file start", "End (Mac: Fn+Right): line end, pane bottom, file end", "Mac: Fn+Up = PageUp; Fn+Down = PageDown (Fn / Globe key)", "Ctrl+Left/Right Word   Ctrl+Home/End File start/end", "Alt+G Go to line   Alt+0..9 Set bookmark   Alt+J Jump", "Alt+S Search   F5 Repeat   Alt+F5 Reverse   F6 Replace all", "Alt+T Replace current word (all exact occurrences)", "", "Mac Terminal.app: run brie --setup-terminal, then restart Terminal.", "Or use Esc then a letter. --mac-option enables US symbol fallback.", "Mac: F1 may need Fn+F1; F12 help may need Fn+F12.", "Scrap is internal to Brie; terminal Cmd+C/V remain terminal features.", "", "Large files page automatically above 16 MiB; Esc cancels long I/O.", "Press Esc, F12 or Enter to return. Up/Down scroll help."};
     size_t top = 0;
@@ -392,7 +393,21 @@ class App {
  switch(e.key){case Character:if(e.ch>=32&&e.ch!=127)b().insert(Text(1,e.ch),!insert);break;case Enter:b().insert(U"\n");break;case Tab:b().insert(U"\t",!insert);break;case Backspace:b().erase(true);break;case Delete:b().erase(false);break;case Insert:b().paste(scrap);break;default:break;}
  }
  public:
- App(const std::vector<std::string>& files,bool opt,size_t threshold):option(opt),page_threshold(threshold) {for(const auto& file:files)buffers.push_back(Buffer::load(file,threshold,operation("Indexing")));if(buffers.empty())buffers.emplace_back(threshold);}
+ App(const std::vector<std::string>& files, bool opt, size_t threshold)
+     : option(opt), page_threshold(threshold) {
+    for (const auto& file : files)
+        buffers.push_back(Buffer::load(file, threshold, operation("Indexing")));
+    if (files.empty()) {
+        if (auto session = read_session(session_path())) {
+            try {
+                buffers.push_back(Buffer::load(session->path, threshold, operation("Indexing")));
+                b().cursor = session->cursor;
+                b().clamp();
+            } catch (const std::exception&) { buffers.clear(); }
+        }
+    }
+    if (buffers.empty()) buffers.emplace_back(threshold);
+ }
  void run() {
     draw();
     while (running && !stopping) {
@@ -405,6 +420,7 @@ class App {
         try { dispatch(e); } catch (const std::exception& error) { message = error.what(); }
         if (running && !stopping) draw();
     }
+    write_session(session_path(), b());
  }
 };
 }

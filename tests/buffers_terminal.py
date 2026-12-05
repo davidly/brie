@@ -90,7 +90,9 @@ with tempfile.TemporaryDirectory() as folder:
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 24, 100, 0, 0))
     screen = VTScreen(100, 24)
-    p = subprocess.Popen([sys.argv[1]], stdin=slave, stdout=slave, stderr=slave)
+    env = dict(os.environ, HOME=os.path.join(folder, 'empty-home'),
+               XDG_STATE_HOME=os.path.join(folder, 'empty-state'))
+    p = subprocess.Popen([sys.argv[1]], stdin=slave, stdout=slave, stderr=slave, env=env)
     try:
         drain(master, screen, 1)
         send(master, screen, b'abc\x1ba\x1b[D\x1bn\x1b-')

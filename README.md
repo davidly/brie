@@ -26,8 +26,20 @@ copy for CI or sanitizer builds, use `-DBRIE_COPY_TO_BIN=OFF`.
 
 The original executable remains available at `./build/brie`.
 
-`./build/brie` starts an unnamed buffer. Multiple file arguments open multiple
-buffers; use Alt+N / Alt+Minus to cycle through them, or Alt+B to choose one. Names after `--` may start with a dash.
+`./build/brie` without file arguments reopens the file active when the previous
+session ended and restores its cursor line and column. If the file is unavailable
+or session state cannot be read, it starts an unnamed buffer. Explicit file
+arguments override session restoration. Cursor positions are clamped if the file
+has changed. State is saved on exit (including terminal disconnect), without saving
+unsaved document edits. An unnamed or nonexistent file leaves the previous state
+intact.
+
+Session state lives in `~/Library/Application Support/brie/session.state` on macOS
+and `$XDG_STATE_HOME/brie/session.state` on Linux, defaulting to
+`~/.local/state/brie/session.state` when the variable is unset, empty, or relative.
+State writes are atomic and failures do not prevent editing.
+
+Multiple file arguments open multiple buffers; use Alt+N / Alt+Minus to cycle through them, or Alt+B to choose one. Names after `--` may start with a dash.
 
 Optional installation:
 
