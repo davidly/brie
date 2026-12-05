@@ -13,10 +13,13 @@ On macOS, install the Xcode Command Line Tools and CMake. On Ubuntu, install
 
 ```sh
 cd ~/github/brie
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j
+./m.sh
 b path/to/source.cpp
 ```
+
+`./m.sh` builds on macOS and Linux and can be run from any directory. Extra
+arguments are passed to CMake configuration, for example
+`./m.sh -DBRIE_COPY_TO_BIN=OFF`.
 
 Every normal build (including `make`) creates `~/bin` if necessary and copies the
 built editor there as `b`. Ensure `~/bin` is on your PATH. The build updates `b`
