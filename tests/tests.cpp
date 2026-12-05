@@ -26,8 +26,47 @@ void column_virtual_space(size_t threshold) {
  b.cursor={0,1};b.toggle(Mark::Column);b.horizontal(true,false);b.toggle(Mark::Exclusive);
  check(b.cursor==Pos{0,1}&&b.anchor==Pos{0,1},"switching mark modes leaves virtual space");
 }
+void typing_under_mark(size_t threshold) {
+ auto make = [&](const Text& text=U"abcdef\n123456") { Buffer b(threshold); b.insert(text); return b; };
+ auto b=make();b.cursor={0,1};b.toggle(Mark::Exclusive);b.cursor={0,4};b.insert(U"x");
+ check(b.text()==U"abcdxef\n123456"&&b.cursor==Pos{0,5},"typing inserts at cursor without deleting forward selection");
+ check(b.mark==Mark::Exclusive&&b.anchor==Pos{0,1}&&b.copy().text==U"bcdx","forward mark includes typed character");
+ check(b.undo()&&b.text()==U"abcdef\n123456","undo marked typing");
+ check(b.undo(true)&&b.text()==U"abcdxef\n123456","redo marked typing");
+ b=make();b.cursor={0,4};b.toggle(Mark::Exclusive);b.cursor={0,1};b.insert(U"x");b.insert(U"y");
+ check(b.text()==U"axybcdef\n123456"&&b.anchor==Pos{0,6}&&b.cursor==Pos{0,3},"reverse mark rebases anchor after repeated typing");
+ check(b.copy().text==U"xybcd"&&b.selected({0,1})&&b.selected({0,2}),"reverse exclusive mark retains all inserted text");
+ b.horizontal(true,false);check(!b.selected({0,1}),"navigation resumes anchor/cursor marking");
+ b=make();b.cursor={0,1};b.toggle(Mark::Inclusive);b.cursor={0,3};b.insert(U"x");
+ check(b.text()==U"abcxdef\n123456"&&b.copy().text==U"bcxd","inclusive forward mark preserves original endpoint character");
+ b=make();b.cursor={0,4};b.toggle(Mark::Inclusive);b.cursor={0,1};b.insert(U"x");
+ check(b.copy().text==U"xbcde"&&b.selected({0,1}),"inclusive reverse mark includes inserted character");
+ b=make();b.cursor={0,2};b.toggle(Mark::Exclusive);b.insert(U"x");
+ check(b.copy().text==U"x","typing into zero-width mark selects inserted text");
+ b=make(U"ab\ncd\nef");b.cursor={2,1};b.toggle(Mark::Exclusive);b.cursor={0,1};b.insert(U"日\n");
+ check(b.text()==U"a日\nb\ncd\nef"&&b.cursor==Pos{1,0}&&b.anchor==Pos{3,1},"newline and Unicode insertion rebases a later anchor");
+ check(b.copy().text==U"日\nb\ncd\ne","reverse multi-line mark retains inserted newline and text");
+ b=make();b.cursor={0,1};b.toggle(Mark::Line);b.cursor={1,1};b.insert(U"x");
+ check(b.mark==Mark::Line&&b.copy().text==U"abcdef\n1x23456\n","line mark remains after typing");
+ b=make(U"ab\ncd\nef");b.cursor={2,1};b.toggle(Mark::Line);b.cursor={0,1};b.insert(U"X\n");
+ check(b.copy().text==U"aX\nb\ncd\nef\n","reverse line mark includes split line");
+ b=make();b.cursor={0,1};b.toggle(Mark::Column);b.cursor={1,3};b.insert(U"x");
+ check(b.text()==U"abcdef\n123x456"&&b.mark==Mark::Column&&b.selected({1,3}),"typing in column mark inserts only at cursor");
+ b=make();b.cursor={1,4};b.toggle(Mark::Column);b.cursor={0,1};b.insert(U"x");b.insert(U"y");
+ check(b.text()==U"axybcdef\n123456"&&b.selected({0,1})&&b.selected({0,2}),"reverse column typing includes inserted characters");
+ b=make(U"abc\nx");b.cursor={0,0};b.toggle(Mark::Column);b.cursor={1,4};b.insert(U"z");
+ check(b.text()==U"abc\nx   z"&&b.cursor==Pos{1,5}&&b.selected({1,4}),"virtual column typing pads only cursor line");
+ check(b.undo()&&b.text()==U"abc\nx","undo virtual-space padding and typing as one edit");
+ b=make();b.cursor={0,1};b.toggle(Mark::Exclusive);b.cursor={0,4};b.insert(U"x",true);
+ check(b.text()==U"abcdxf\n123456"&&b.copy().text==U"bcdx","overwrite under mark affects only cursor character");
+ b=make();b.cursor={0,1};b.toggle(Mark::Exclusive);b.cursor={0,4};b.insert(U"\t");
+ check(b.text()==U"abcd\tef\n123456"&&b.copy().text==U"bcd\t","Tab retains selection");
+ b=make();b.cursor={0,1};b.toggle(Mark::Exclusive);b.cursor={0,4};b.paste({U"x",Mark::Exclusive});
+ check(b.text()==U"axef\n123456"&&b.mark==Mark::None,"explicit scrap paste retains replacement semantics");
+}
 int main(){try{
  column_virtual_space(PageStore::default_threshold);column_virtual_space(0);
+ typing_under_mark(PageStore::default_threshold);typing_under_mark(0);
  Buffer b;b.insert(U"hello\nworld\n");check(b.line_count()==3,"split lines");check(b.undo(),"undo");check(b.text().empty(),"undo content");check(b.undo(true),"redo");
  b.cursor={0,1};b.toggle(Mark::Exclusive);b.cursor={0,4};check(b.copy().text==U"ell","exclusive mark");b.mark=Mark::None;b.toggle(Mark::Inclusive);b.cursor={0,1};check(b.copy().text==U"ello","inclusive reverse");
  Scrap s;b.cut(s);check(b.line(0)==U"h","cut selection");b.paste(s);check(b.line(0)==U"hello","paste selection");

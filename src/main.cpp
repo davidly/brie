@@ -1,5 +1,7 @@
 #include "terminal.hpp"
 #include "screen.hpp"
+#include "panes.hpp"
+#include "file_completion.hpp"
 #include "terminal_setup.hpp"
 #include <iomanip>
 #include <chrono>
@@ -27,7 +29,10 @@ class App {
  Screen screen;
  std::vector<Buffer> buffers;
  std::vector<View> views{{}};
+ PaneLayout panes;
  size_t active=0;
+ enum class WindowCommand { None, Switch, Split, Close };
+ WindowCommand window_command = WindowCommand::None;
  bool zoom=false,insert=true,option=false,running=true;
  size_t page_threshold=PageStore::default_threshold;
  int width=80,height=24,repeat=0,last=None;
@@ -35,15 +40,14 @@ class App {
  Text needle;
  std::string message;
  Buffer& b(){return buffers[views[active].buffer];}
- int count()const{return zoom?1:static_cast<int>(views.size());}
- struct Pane { int top, height; };
- Pane pane(size_t index) const {
-    int i = zoom ? 0 : static_cast<int>(index);
-    int total = std::max(0, height - 1);
-    int top = total * i / count(), bottom = total * (i + 1) / count();
-    return {top, bottom - top};
+ PaneRect pane(size_t index) const {
+    if (zoom) return {0, 0, width, std::max(0, height - 1)};
+    return panes.rectangles(width, height - 1)[index];
  }
  int pane_height() const { return std::max(1, pane(active).height - 2); }
+ static PaneDirection direction(int key) {
+    return key == Up ? PaneDirection::Up : key == Down ? PaneDirection::Down : key == Left ? PaneDirection::Left : PaneDirection::Right;
+ }
  void dimensions() {
     auto dim = term.size(); width = std::max(1, dim.first); height = std::max(1, dim.second);
  }
@@ -63,25 +67,27 @@ class App {
         present(std::move(frame), height - 1, 0, false);
     };
  }
- void draw(const std::optional<std::string>& prompt = {}) {
+ void draw(const std::optional<std::string>& prompt = {}, FileCompletion* completion = nullptr) {
     dimensions();
     Frame frame(width, height);
     int cursor_y = 0, cursor_x = 0;
-    int content_width = std::max(1, width - 2);
+    auto rectangles = panes.rectangles(width, height - 1);
     for (size_t vi = 0; vi < views.size(); ++vi) {
         if (zoom && vi != active) continue;
-        auto layout = pane(vi); if (layout.height < 2 || width < 3) continue;
+        auto layout = zoom ? PaneRect{0, 0, width, std::max(0, height - 1)} : rectangles[vi];
+        if (layout.height < 2 || layout.width < 3) continue;
+        int content_width = layout.width - 2, left = layout.left, right = left + layout.width - 1;
         auto& v = views[vi]; auto& buf = buffers[v.buffer];
         int h = std::max(0, layout.height - 2), bottom = layout.top + layout.height - 1;
         CellStyle border = vi == active ? CellStyle::Border : CellStyle::Text;
-        frame.fill(layout.top, 0, width, U'═', border);
-        frame.put(layout.top, 0, U'╔', border); frame.put(layout.top, width - 1, U'╗', border);
+        frame.fill(layout.top, left, layout.width, U'═', border);
+        frame.put(layout.top, left, U'╔', border); frame.put(layout.top, right, U'╗', border);
         auto name = buf.path.empty() ? std::string("[untitled]") : std::filesystem::path(buf.path).filename().string();
         auto title = decode(" " + name + (buf.dirty() ? " *" : "") + " ");
         int title_width = 0; for (auto c : title) title_width += cell_width(c);
-        frame.text(layout.top, std::max(1, (width - title_width) / 2), title, border, width - 2);
-        frame.fill(bottom, 0, width, U'░', border);
-        frame.put(bottom, 0, U'╚', border); frame.put(bottom, width - 1, U'╝', border);
+        frame.text(layout.top, left + std::max(1, (layout.width - title_width) / 2), title, border, layout.width - 2);
+        frame.fill(bottom, left, layout.width, U'░', border);
+        frame.put(bottom, left, U'╚', border); frame.put(bottom, right, U'╝', border);
         if (vi == active && h) {
             if (buf.cursor.row < v.top) v.top = buf.cursor.row;
             if (buf.cursor.row >= v.top + static_cast<size_t>(h)) v.top = buf.cursor.row - static_cast<size_t>(h) + 1;
@@ -97,19 +103,19 @@ class App {
             };
             int cx = cursor_column();
             while (cx >= content_width && v.left < buf.cursor.col) { ++v.left; cx = cursor_column(); }
-            cursor_y = layout.top + 1 + static_cast<int>(buf.cursor.row - v.top); cursor_x = cx + 1;
+            cursor_y = layout.top + 1 + static_cast<int>(buf.cursor.row - v.top); cursor_x = left + cx + 1;
         }
-        if (width > 4) {
-            frame.put(bottom, 1, U'◄', border); frame.put(bottom, width - 2, U'►', border);
+        if (layout.width > 4) {
+            frame.put(bottom, left + 1, U'◄', border); frame.put(bottom, right - 1, U'►', border);
             auto length = std::max(buf.line_length(buf.cursor.row), v.left + static_cast<size_t>(content_width));
-            int track = width - 4;
+            int track = layout.width - 4;
             int thumb = std::max(1, static_cast<int>(static_cast<double>(content_width) / static_cast<double>(std::max(size_t(1), length)) * track));
             int at = static_cast<int>(static_cast<double>(v.left) / static_cast<double>(std::max(size_t(1), length)) * track);
-            frame.fill(bottom, 2 + std::min(track - 1, at), std::min(thumb, track - std::min(track - 1, at)), U'▓', border);
+            frame.fill(bottom, left + 2 + std::min(track - 1, at), std::min(thumb, track - std::min(track - 1, at)), U'▓', border);
         }
         for (int r = 0; r < h; ++r) {
             int y = layout.top + 1 + r;
-            frame.put(y, 0, U'║', border);
+            frame.put(y, left, U'║', border);
             size_t row = v.top + static_cast<size_t>(r); int used = 0;
             if (row < buf.line_count()) {
                 auto text = buf.line(row, v.left, static_cast<size_t>(content_width) * 4);
@@ -118,14 +124,14 @@ class App {
                     auto ch = text[col]; int n = cell_width(ch, used);
                     if (used + n > content_width) break;
                     auto style = buf.selected({row, v.left + col}) ? CellStyle::Selection : syntax[col];
-                    if (ch == U'\t') frame.fill(y, used + 1, n, U' ', style);
-                    else frame.put(y, used + 1, ch, style);
+                    if (ch == U'\t') frame.fill(y, left + used + 1, n, U' ', style);
+                    else frame.put(y, left + used + 1, ch, style);
                     used += n; rendered = col + 1;
                 }
                 if (buf.mark == Mark::Column && rendered == text.size() && v.left + text.size() >= buf.line_length(row)) {
                     auto col = std::max(v.left, buf.line_length(row));
                     while (used < content_width) {
-                        frame.put(y, used + 1, U' ', buf.selected({row, col++}) ? CellStyle::Selection : CellStyle::Text); ++used;
+                        frame.put(y, left + used + 1, U' ', buf.selected({row, col++}) ? CellStyle::Selection : CellStyle::Text); ++used;
                     }
                 }
             }
@@ -138,7 +144,7 @@ class App {
                 int at = static_cast<int>(static_cast<double>(v.top) / static_cast<double>(std::max(size_t(1), buf.line_count())) * track);
                 if (r - 1 >= at && r - 1 < at + thumb) glyph = U'▓';
             }
-            frame.put(y, width - 1, glyph, border);
+            frame.put(y, right, glyph, border);
         }
     }
     auto& buf = b();
@@ -147,7 +153,10 @@ class App {
         "  Col: " + std::to_string(buf.cursor.col + 1) + "  " + (insert ? "INS" : "OVR") + mode + "  " + (buf.crlf ? "CRLF" : "LF") + (buf.document.paged() ? " PAGED" : "");
     frame.fill(height - 1, 0, width, U' ', CellStyle::Status);
     int end = frame.text(height - 1, 0, status, CellStyle::Status);
-    if (end + 3 < width) frame.text(height - 1, end + 2, message.empty() ? "F1 Help" : message, CellStyle::Message);
+    const std::string help_hint = width >= 8 ? "F12 Help" : width >= 3 ? "F12" : "?";
+    int help_x = std::max(0, width - static_cast<int>(help_hint.size()));
+    if (end + 3 < help_x) frame.text(height - 1, end + 2, message, CellStyle::Message, help_x - end - 3);
+    frame.text(height - 1, help_x, help_hint, CellStyle::Message);
     if (prompt) {
         frame.fill(height - 1, 0, width, U' ', CellStyle::Selection);
         // Keep the editing end visible for long paths and narrow terminals.
@@ -162,38 +171,156 @@ class App {
         int x = frame.text(height - 1, 0, text, CellStyle::Selection);
         cursor_y = height - 1; cursor_x = std::min(width - 1, x);
     }
+    if (completion && height >= 5 && width >= 12) {
+        int rows = std::min(std::min(12, height - 4), std::max(1, static_cast<int>(std::min(size_t(12), completion->entries.size()))));
+        completion->keep_visible(static_cast<size_t>(rows));
+        int box_width = std::min(88, width), left = (width - box_width) / 2;
+        int bottom = height - 2, top = bottom - rows - 2;
+        for (int y = top; y <= bottom; ++y) {
+            frame.fill(y, left, box_width, U' ', CellStyle::Text);
+            frame.put(y, left, U'║', CellStyle::Border); frame.put(y, left + box_width - 1, U'║', CellStyle::Border);
+        }
+        frame.fill(top, left, box_width, U'═', CellStyle::Border);
+        frame.put(top, left, U'╔', CellStyle::Border); frame.put(top, left + box_width - 1, U'╗', CellStyle::Border);
+        auto title = " Files: " + std::to_string(completion->entries.empty() ? 0 : completion->selected + 1) +
+                     "/" + std::to_string(completion->entries.size()) + " ";
+        frame.text(top, left + 2, title, CellStyle::Border, box_width - 4);
+        for (int i = 0; i < rows; ++i) {
+            size_t index = completion->top + static_cast<size_t>(i);
+            int y = top + 1 + i;
+            if (index < completion->entries.size()) {
+                auto style = index == completion->selected ? CellStyle::Selection : CellStyle::Text;
+                frame.fill(y, left + 1, box_width - 2, U' ', style);
+                frame.text(y, left + 1, (index == completion->selected ? " > " : "   ") + completion->entries[index].name, style, box_width - 2);
+            } else if (i == 0) {
+                frame.text(y, left + 2, completion->error.empty() ? "No matching files" : completion->error, CellStyle::Message, box_width - 4);
+            }
+        }
+        frame.fill(bottom - 1, left + 1, box_width - 2, U' ', CellStyle::Status);
+        frame.text(bottom - 1, left + 1, completion->entries.empty() ? " Enter: use typed name   Esc: back" : " Up/Down: select   Enter: open   Tab: next   Esc: back", CellStyle::Status, box_width - 2);
+        frame.fill(bottom, left, box_width, U'═', CellStyle::Border);
+        frame.put(bottom, left, U'╚', CellStyle::Border); frame.put(bottom, left + box_width - 1, U'╝', CellStyle::Border);
+    } else if (completion && height > 1) {
+        // A compact fallback keeps the active choice visible after a tiny resize.
+        frame.fill(height - 2, 0, width, U' ', CellStyle::Text);
+        frame.text(height - 2, 0, completion->entries.empty() ? "No matches" : "> " + completion->entries[completion->selected].name, CellStyle::Selection);
+    }
     present(std::move(frame), cursor_y, cursor_x);
  }
- std::optional<std::string> prompt(const std::string& label, const std::string& initial = "") {
+ std::optional<std::string> prompt(const std::string& label, const std::string& initial = "", bool file_names = false) {
     Text input = decode(initial);
+    FileCompletion completion;
+    bool listing = false;
     while (!stopping) {
-        draw(label + encode(input)); auto e = term.read_key(option);
+        draw(label + encode(input), listing ? &completion : nullptr);
+        auto e = term.read_key(option);
         if (e.key == Eof) { stopping = 1; return {}; }
-        if (e.key == Escape) return {};
-        if (e.key == Enter) return encode(input);
-        if (e.key == Backspace && !input.empty()) input.pop_back();
-        else if (e.key == Character && !e.ctrl && !e.alt && e.ch >= 32) input += e.ch;
-        else if (e.key == Paste) for (auto c : e.paste) if (c >= 32) input += c;
+        if (e.key == Escape) {
+            if (listing) { listing = false; continue; }
+            return {};
+        }
+        if (file_names && e.key == Tab) {
+            if (listing) completion.next();
+            else { completion.update(encode(input)); listing = true; }
+            continue;
+        }
+        if (listing && (e.key == Up || e.key == Down || e.key == PageUp || e.key == PageDown || e.key == Home || e.key == End)) {
+            if (e.key == Home) completion.selected = 0;
+            else if (e.key == End) completion.selected = completion.entries.empty() ? 0 : completion.entries.size() - 1;
+            else {
+                int step = e.key == PageUp || e.key == PageDown ? std::max(1, std::min(12, height - 4)) : 1;
+                completion.move(e.key == Up || e.key == PageUp ? -step : step);
+            }
+            continue;
+        }
+        if (e.key == Enter) {
+            if (listing && !completion.entries.empty()) {
+                auto choice = completion.entries[completion.selected];
+                if (!choice.directory) return choice.path;
+                input = decode(choice.path); completion.update(choice.path);
+                continue;
+            }
+            return encode(input);
+        }
+        bool changed = false;
+        if (e.key == Backspace && !input.empty()) { input.pop_back(); changed = true; }
+        else if (e.key == Character && !e.ctrl && !e.alt && e.ch >= 32) { input += e.ch; changed = true; }
+        else if (e.key == Paste) {
+            for (auto c : e.paste) if (c >= 32) { input += c; changed = true; }
+        }
+        if (changed && listing) completion.update(encode(input));
     }
     return {};
  }
  bool confirm(const std::string& q) {auto s=prompt(q+" [y/N] ");return s&&(*s=="y"||*s=="Y");}
  bool save(bool as=false) {auto name=b().path;if(as||name.empty()) {auto s=prompt("Write file: ",name);if(!s||s->empty())return false;name=*s;if(name!=b().path&&std::filesystem::exists(name)&&!confirm("Overwrite "+name+"?"))return false;} b().save(name,operation("Saving"));message="Wrote "+name;return true;}
- void open() {auto s=prompt("Edit file: ");if(!s||s->empty())return;for(size_t i=0;i<buffers.size();++i)if(buffers[i].path==*s){views[active]={i};return;}buffers.push_back(Buffer::load(*s,page_threshold,operation("Indexing")));views[active]={buffers.size()-1};message="Editing "+*s;}
+ void open() {auto s=prompt("Edit file: ","",true);if(!s||s->empty())return;*s=expand_home(*s);for(size_t i=0;i<buffers.size();++i)if(buffers[i].path==*s){views[active]={i};return;}buffers.push_back(Buffer::load(*s,page_threshold,operation("Indexing")));views[active]={buffers.size()-1};message="Editing "+*s;}
+ size_t neighboring_window(int key, bool wrap = true) {
+    dimensions();
+    auto rect = panes.rectangles(width, height - 1)[active];
+    auto& view = views[active];
+    auto cursor = b().cursor;
+    bool across = key == Left || key == Right;
+    int offset = 0;
+    if (across) {
+        auto rows = cursor.row > view.top ? cursor.row - view.top : 0;
+        offset = static_cast<int>(std::min(rows, static_cast<size_t>(std::max(0, rect.height - 3))));
+    } else {
+        auto columns = cursor.col > view.left ? cursor.col - view.left : 0;
+        auto prefix = b().line(cursor.row, view.left, std::min(columns, static_cast<size_t>(std::max(0, rect.width - 2))));
+        for (auto ch : prefix) offset += cell_width(ch, offset);
+        auto end = std::max(view.left, b().line_length(cursor.row));
+        if (cursor.col > end) offset += static_cast<int>(std::min(cursor.col - end, static_cast<size_t>(std::max(0, rect.width))));
+        offset = std::min(offset, std::max(0, rect.width - 3));
+    }
+    int focus = (across ? rect.top : rect.left) + 1 + offset;
+    return panes.neighbor(active, direction(key), width, height - 1, focus, wrap);
+ }
+ void switch_window(int key) {
+    if (views.size() < 2) { message = "Only one pane"; return; }
+    active = neighboring_window(key); message.clear();
+ }
+ void split_window(int key) {
+    dimensions();
+    // Keep views and the layout in sync if allocation or size validation fails.
+    views.push_back(views[active]);
+    try {
+        if (!panes.split(active, direction(key), width, height - 1)) {
+            views.pop_back(); message = "Pane too small to split"; return;
+        }
+    } catch (...) { views.pop_back(); throw; }
+    active = views.size() - 1; zoom = false; message.clear();
+ }
+ void close_window(int key) {
+    if (views.size() < 2) { message = "Only one pane"; return; }
+    auto removed = neighboring_window(key, false);
+    if (removed == active) { message = "No pane that way"; return; }
+    panes.close(removed);
+    views.erase(views.begin() + static_cast<ptrdiff_t>(removed));
+    if (removed < active) --active;
+    message.clear();
+ }
+ void cycle_buffer(bool previous = false) {
+    if (buffers.size() < 2) return;
+    auto current = views[active].buffer;
+    auto target = previous ? (current + buffers.size() - 1) % buffers.size() : (current + 1) % buffers.size();
+    views[active] = {target};
+    message = "Editing " + (b().path.empty() ? std::string("[untitled]") : b().path);
+ }
  void list() {std::string names;for(size_t i=0;i<buffers.size();++i)names+=std::to_string(i+1)+":"+(buffers[i].path.empty()?"untitled":buffers[i].path)+(buffers[i].dirty()?"*":"")+"  ";message=names;auto s=prompt("Buffer number (see below): ");if(s&&!s->empty()){size_t n=std::stoul(*s);if(n&&n<=buffers.size())views[active]={n-1};}}
  void quit() {for(size_t i=0;i<buffers.size();++i)if(buffers[i].dirty()) {auto s=prompt("Save "+(buffers[i].path.empty()?std::string("untitled"):buffers[i].path)+"? [y/n/c] ");if(!s||(*s!="y"&&*s!="n"))return;if(*s=="y") {views[active].buffer=i;if(!save())return;}}running=false;}
  void help() {const std::vector<std::string> lines={
- "BRIE  -  Brief bindings for the terminal", "", "Alt+E Open   Alt+W Save   Alt+O Save as   Alt+X Exit", "Alt+B Buffers   F3 Split   F4 Close pane   Alt+F2 Zoom", "Alt+Arrows Switch pane   Alt+Z Shell   F1 Help", "", "Alt+A Exclusive mark   Alt+M Inclusive mark", "Alt+L Line mark   Alt+C Column mark   Alt+H Word mark", "Column marks: arrows can move beyond line ends; blanks copy as spaces.", "Esc Clear mark   Shift+Arrows Extend exclusive mark", "Ctrl+C Copy   Ctrl+X Cut   Ctrl+V / Insert Paste", "Keypad + Copy   Keypad - Cut   Keypad * Undo (application mode)", "No mark: copy/cut the whole current line", "Alt+U / Ctrl+Z Undo   Ctrl+Y Redo   Alt+I Insert/overwrite", "Alt+D Delete line   Alt+K Delete to end of line", "", "Home (Mac: Fn+Left): line start, pane top, file start", "End (Mac: Fn+Right): line end, pane bottom, file end", "Mac: Fn+Up = PageUp; Fn+Down = PageDown (Fn / Globe key)", "Ctrl+Left/Right Word   Ctrl+Home/End File start/end", "Alt+G Go to line   Alt+0..9 Set bookmark   Alt+J Jump", "Alt+S Search   F5 Repeat   Alt+F5 Reverse   F6 Replace all", "Alt+T Replace current word (all exact occurrences)", "", "Mac Terminal.app: run brie --setup-terminal, then restart Terminal.", "Or use Esc then a letter. --mac-option enables US symbol fallback.", "Ctrl shortcuts work on compact keyboards; F1 may need Fn+F1.", "Scrap is internal to Brie; terminal Cmd+C/V remain terminal features.", "", "Large files page automatically above 16 MiB; Esc cancels long I/O.", "Press Esc, F1 or Enter to return. Up/Down scroll help."};
+ "BRIE  -  Brief bindings for the terminal", "", "Alt+E Open   Alt+W Save   Alt+O Save as   Alt+X Exit", "Open prompt: Tab lists matches; Up/Down select; Enter opens.", "Directories end in /; Enter browses; Esc closes the list first.", "Alt+B Buffers   F3, then Arrow: split   F4, then Arrow: close neighbor", "Split Left/Right: side by side; Up/Down: above/below. Alt+F2 Zoom", "F4 keeps this pane focused; no neighbor means nothing is closed.", "Alt+N Next buffer   Alt+- Previous buffer (wrap around)", "F1, then Arrow: switch pane   Alt+Arrows: switch pane", "Alt+Z Shell   F12 Help", "", "Alt+A Exclusive mark   Alt+M Inclusive mark", "Alt+L Line mark   Alt+C Column mark   Alt+H Word mark", "Column marks: arrows can move beyond line ends; blanks copy as spaces.", "Typing inserts at cursor and keeps the mark; it does not replace it.", "Esc Clear mark   Shift+Arrows Extend exclusive mark", "Ctrl+C Copy   Ctrl+X Cut   Ctrl+V / Insert Paste", "Keypad + Copy   Keypad - Cut   Keypad * Undo (application mode)", "No mark: copy/cut the whole current line", "Alt+U / Ctrl+Z Undo   Ctrl+Y Redo   Alt+I Insert/overwrite", "Alt+D Delete line   Alt+K Delete to end of line", "", "Home (Mac: Fn+Left): line start, pane top, file start", "End (Mac: Fn+Right): line end, pane bottom, file end", "Mac: Fn+Up = PageUp; Fn+Down = PageDown (Fn / Globe key)", "Ctrl+Left/Right Word   Ctrl+Home/End File start/end", "Alt+G Go to line   Alt+0..9 Set bookmark   Alt+J Jump", "Alt+S Search   F5 Repeat   Alt+F5 Reverse   F6 Replace all", "Alt+T Replace current word (all exact occurrences)", "", "Mac Terminal.app: run brie --setup-terminal, then restart Terminal.", "Or use Esc then a letter. --mac-option enables US symbol fallback.", "Mac: F1 may need Fn+F1; F12 help may need Fn+F12.", "Scrap is internal to Brie; terminal Cmd+C/V remain terminal features.", "", "Large files page automatically above 16 MiB; Esc cancels long I/O.", "Press Esc, F12 or Enter to return. Up/Down scroll help."};
     size_t top = 0;
     while (!stopping) {
         dimensions(); Frame frame(width, height);
         for (int i = 0; i < height - 1; ++i)
             if (top + static_cast<size_t>(i) < lines.size()) frame.text(i, 0, lines[top + static_cast<size_t>(i)]);
         frame.fill(height - 1, 0, width, U' ', CellStyle::Status);
-        frame.text(height - 1, 0, " Help | Up/Down scroll | Esc return", CellStyle::Status);
+        frame.text(height - 1, 0, " Help | Up/Down scroll | F12 / Esc / Enter return", CellStyle::Status);
         present(std::move(frame), 0, 0, false);
         auto e = term.read_key(option);
-        if (e.key == Escape || e.key == F1 || e.key == Enter) break;
+        if (e.key == Escape || e.key == F12 || e.key == Enter) break;
         if (e.key == Eof) { stopping = 1; break; }
         if (e.key == Down && top + 1 < lines.size()) ++top;
         if (e.key == Up && top) --top;
@@ -204,6 +331,7 @@ class App {
  void shell() {term.suspend();pid_t pid=fork();if(pid==0){const char* shell=getenv("SHELL");if(!shell)shell="/bin/sh";execl(shell,shell,static_cast<char*>(nullptr));_exit(127);}if(pid>0){int status;while(waitpid(pid,&status,0)<0&&errno==EINTR){}}term.resume();screen.invalidate();message=pid<0?"Cannot start shell":"Returned from shell";}
  void move(Event e) {
     auto& buf = b(); auto& p = buf.cursor;
+    buf.reset_typing();
     if (e.shift && buf.mark == Mark::None) buf.toggle(Mark::Exclusive);
     int h = pane_height(); auto& v = views[active];
     if (e.key == Home) {
@@ -224,27 +352,41 @@ class App {
  if(e.key==None)return;
  repeat=(e.key==last&&(e.key==Home||e.key==End))?repeat+1:1;last=e.key;
  if(e.key==Eof){running=false;return;}
+ if(window_command!=WindowCommand::None){
+  auto command=window_command;
+  window_command=WindowCommand::None;message.clear();
+  if(e.key>=Up&&e.key<=Right){
+   if(command==WindowCommand::Split)split_window(e.key);
+   else if(command==WindowCommand::Close)close_window(e.key);
+   else switch_window(e.key);
+   return;
+  }
+  int cancel=command==WindowCommand::Split?F3:command==WindowCommand::Close?F4:F1;
+  if(e.key==Escape||e.key==cancel)return;
+  // Unrelated keys cancel the prefix, then run normally.
+ }
+ if(e.key==F1){window_command=WindowCommand::Switch;message="Window: arrows / Esc";return;}
+ if(e.key==F3){window_command=WindowCommand::Split;message="Split: arrows / Esc";return;}
+ if(e.key==F4){window_command=WindowCommand::Close;message="Close: arrows / Esc";return;}
  if(e.key==Paste){b().insert(e.paste);return;}
  if(e.key==Escape){b().clear_mark();message="Mark cleared";return;}
  if(e.key==KeypadCopy){scrap=b().copy();b().clear_mark();message="Copied to scrap";return;}
  if(e.key==KeypadCut){b().cut(scrap);return;}
  if(e.key==KeypadUndo){b().undo();return;}
- if(e.key==F1){help();return;}
+ if(e.key==F12){help();return;}
  if(e.key==F2&&e.alt){zoom=!zoom;return;}
- if(e.key==F3){if((height-1)/static_cast<int>(views.size()+1)<4){message="Terminal too short for another pane";return;}views.push_back(views[active]);active=views.size()-1;zoom=false;return;}
- if(e.key==F4){if(views.size()>1){views.erase(views.begin()+static_cast<long>(active));active=std::min(active,views.size()-1);}else message="Only one pane";return;}
  if(e.key==F5){search(e.alt,false);return;}
  if(e.key==F6){replace(false);return;}
- if(e.alt&&e.key>=Up&&e.key<=Right){active=(active+((e.key==Up||e.key==Left)?views.size()-1:1))%views.size();return;}
+ if(e.alt&&e.key>=Up&&e.key<=Right){switch_window(e.key);return;}
  if(e.key==Character&&(e.alt||e.ctrl)) {char32_t c=e.ch;if(c>=U'A'&&c<=U'Z')c+=32;
  if(e.ctrl) {switch(c){case U'c':scrap=b().copy();b().clear_mark();message="Copied to scrap";return;case U'x':b().cut(scrap);message="Cut to scrap";return;case U'v':b().paste(scrap);return;case U'z':b().undo();return;case U'y':b().undo(true);return;case U's':save();return;case U'q':quit();return;default:return;}}
  if(c>=U'0'&&c<=U'9'){b().bookmarks[c-U'0']=b().cursor;message="Bookmark set";return;}
  switch(c){case U'a':b().toggle(Mark::Exclusive);break;case U'm':b().toggle(Mark::Inclusive);break;case U'l':b().toggle(Mark::Line);break;case U'c':b().toggle(Mark::Column);break;case U'h':b().word_mark();break;
  case U'd':b().delete_line();break;case U'k':b().delete_to_end();break;
- case U'i':insert=!insert;break;case U'u':b().undo();break;case U'e':open();break;case U'w':save();break;case U'o':save(true);break;case U'x':quit();break;case U'b':list();break;case U'z':shell();break;case U's':search(false,true);break;case U't':replace(true);break;
- case U'g':{auto s=prompt("Go to line: ");if(s&&!s->empty()){size_t n=std::stoul(*s);b().cursor={n?std::min(n-1,b().line_count()-1):0,0};}break;}
- case U'j':{auto s=prompt("Jump to bookmark (0-9): ");if(s&&s->size()==1&&(*s)[0]>='0'&&(*s)[0]<='9'){auto p=b().bookmarks[static_cast<size_t>((*s)[0]-'0')];if(p){b().cursor=*p;b().clamp();}else message="Bookmark is not set";}break;}
- default:message="Unbound Alt key; F1 for help";break;}return;
+ case U'i':insert=!insert;break;case U'u':b().undo();break;case U'e':open();break;case U'w':save();break;case U'o':save(true);break;case U'x':quit();break;case U'b':list();break;case U'n':cycle_buffer();break;case U'-':cycle_buffer(true);break;case U'z':shell();break;case U's':search(false,true);break;case U't':replace(true);break;
+ case U'g':{auto s=prompt("Go to line: ");if(s&&!s->empty()){size_t n=std::stoul(*s);b().reset_typing();b().cursor={n?std::min(n-1,b().line_count()-1):0,0};}break;}
+ case U'j':{auto s=prompt("Jump to bookmark (0-9): ");if(s&&s->size()==1&&(*s)[0]>='0'&&(*s)[0]<='9'){auto p=b().bookmarks[static_cast<size_t>((*s)[0]-'0')];if(p){b().reset_typing();b().cursor=*p;b().clamp();}else message="Bookmark is not set";}break;}
+ default:message="Unbound Alt key; F12 for help";break;}return;
  }
  if(e.key>=Up&&e.key<=PageDown&&e.key!=Insert&&e.key!=Delete){move(e);return;}
  switch(e.key){case Character:if(e.ch>=32&&e.ch!=127)b().insert(Text(1,e.ch),!insert);break;case Enter:b().insert(U"\n");break;case Tab:b().insert(U"\t",!insert);break;case Backspace:b().erase(true);break;case Delete:b().erase(false);break;case Insert:b().paste(scrap);break;default:break;}
@@ -286,7 +428,7 @@ int main(int argc, char** argv) {
                 std::cout << "Brie - a Brief-style terminal programming editor\n"
                              "Usage: brie [--mac-option] [--paged] [--page-threshold MiB] [--] [files...]\n"
                              "       brie --setup-terminal [Terminal.app profile name]\n"
-                             "F1: key reference. Alt+X: exit. Ctrl+S: save.\n"
+                             "F12: help. F1 then arrow: switch pane. F3 then arrow: split pane.\nF4 then arrow: close neighboring pane. Alt+X: exit. Ctrl+S: save.\n"
                              "--setup-terminal enables Option as Meta for the default or named\n"
                              "macOS Terminal.app profile. Restart Terminal afterward.\n";
                 return 0;

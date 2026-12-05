@@ -31,12 +31,12 @@ with tempfile.TemporaryDirectory() as folder:
         drain(master)
         with open(file, 'rb') as f:
             assert f.read() == b'int main() {\n    return 0;\n}\n'
-        os.write(master, b'\x1bOR') # F3
+        os.write(master, b'\x1bOR\x1b[B') # F3 then Down
         drain(master)
         assert screen.text.count('sample.cpp') >= 2
         os.write(master, b'\x1b[1;3Q') # Alt+F2 zoom
         drain(master)
-        os.write(master, b'\x1bOP') # F1
+        os.write(master, b'\x1b[24~') # F12 help
         drain(master)
         assert 'Brief bindings' in screen.text
         os.write(master, b'\r')

@@ -154,6 +154,75 @@ void multipage() {
     check(word.cursor.col == 100002, "word right across pages");
     word.horizontal(false, true); check(word.cursor.col == 0, "word left across pages");
 }
+void index_validation() {
+    // The word-at-a-time newline mask must count adjacent LF/VT correctly;
+    // existence-only zero-byte tricks would overcount some neighboring bytes.
+    for (int byte = 1; byte < 128; ++byte) {
+        std::string raw(9, '\n'); raw += std::string(9, static_cast<char>(byte)); raw += "\n\v\n";
+        auto metrics = measure_utf8(raw);
+        check(metrics.chars == raw.size(), "ASCII metric character count");
+        check(metrics.newlines == static_cast<size_t>(std::count(raw.begin(), raw.end(), '\n')), "exact word newline counts");
+    }
+    for (size_t at = 0; at < 32; ++at) {
+        std::string raw(32, 'a'); raw[at] = 0;
+        bool rejected = false; try { measure_utf8(raw); } catch (...) { rejected = true; }
+        check(rejected, "NUL rejection in each fast-word position");
+    }
+    TemporaryDirectory dir;
+    auto name = dir.path + "/input.txt";
+    auto write = [&](const std::string& raw) { std::ofstream f(name, std::ios::binary); f.write(raw.data(), static_cast<std::streamsize>(raw.size())); };
+    auto reference = [](const std::string& raw) {
+        std::string normalized;
+        for (size_t i = 0; i < raw.size(); ++i)
+            if (!(raw[i] == '\r' && i + 1 < raw.size() && raw[i + 1] == '\n')) normalized += raw[i];
+        return decode(normalized);
+    };
+    for (size_t padding = 65528; padding < 65540; ++padding) {
+        std::string raw(padding, 'a'); raw += "\r\n日本🌍\r\n\r\rX\r";
+        write(raw);
+        auto loaded = Buffer::load(name, 0);
+        check(loaded.crlf && loaded.text() == reference(raw), "UTF-8 and CRLF across all input boundary alignments");
+    }
+    const std::vector<std::string> invalid = {
+        "\x80", "\xc0\xaf", "\xe0\x80\x80", "\xed\xa0\x80", "\xf4\x90\x80\x80",
+        "\xf5\x80\x80\x80", "\xf0\x9f", "\xc2\n", std::string("\xe2\0\x80", 3)
+    };
+    for (const auto& bad : invalid) for (size_t padding : {size_t(0), size_t(7), size_t(65533), size_t(65534), size_t(65535), size_t(65536)}) {
+        write(std::string(padding, 'x') + bad);
+        bool rejected = false; try { Buffer::load(name, 0); } catch (...) { rejected = true; }
+        check(rejected, "strict UTF-8 rejection at page boundaries");
+    }
+    std::mt19937 random(789);
+    const Text alphabet = U"ab\n\r\t日é🌍";
+    for (size_t round = 0; round < 20; ++round) {
+        Text text;
+        for (size_t i = 0; i < 65500 + round * 13; ++i) text += alphabet[random() % alphabet.size()];
+        auto raw = encode(text), expected_raw = encode(reference(raw));
+        auto expected = decode(expected_raw);
+        auto metrics = measure_utf8(expected_raw);
+        check(metrics.chars == expected.size() && metrics.newlines == static_cast<size_t>(std::count(expected.begin(), expected.end(), U'\n')), "random UTF-8 byte metrics");
+        write(raw);
+        auto loaded = Buffer::load(name, round % 2 ? 0 : PageStore::default_threshold);
+        check(loaded.text() == expected && loaded.line_count() == metrics.newlines + 1, "random normalized page index");
+        for (size_t row = 0; row < loaded.line_count(); row += 79) {
+            auto offset = loaded.offset({row, 0});
+            check(loaded.position(offset).row == row, "Cartesian index row/offset round trip");
+        }
+    }
+    write(std::string(192 * 1024, 'x'));
+    bool truncated = false, changed = false;
+    try {
+        Buffer::load(name, 0, [&](size_t done, size_t) {
+            if (done && !changed) { std::filesystem::resize_file(name, 1); changed = true; }
+        });
+    } catch (...) { truncated = true; }
+    check(truncated, "reject source truncation during fast indexing");
+    write("original\n");
+    auto snapshot = Buffer::load(name, 0, [&](size_t done, size_t) {
+        if (!done) { std::ofstream f(name, std::ios::app); f << "appended\n"; }
+    });
+    check(snapshot.text() == U"original\n", "index only the original length of an appended log");
+}
 void gigabyte() {
     TemporaryDirectory dir;
     auto name = dir.path + "/large.log";
@@ -211,7 +280,7 @@ void gigabyte() {
 int main(int argc, char**) {
     try {
         if (argc > 1) gigabyte();
-        else { randomized(PageStore::default_threshold); randomized(0); boundaries(); multipage(); cancellation(); }
+        else { randomized(PageStore::default_threshold); randomized(0); boundaries(); multipage(); cancellation(); index_validation(); }
         std::cout << "Paged document checks passed\n";
     } catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

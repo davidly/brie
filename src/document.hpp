@@ -4,6 +4,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -11,6 +12,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 #include <unistd.h>
@@ -21,6 +23,7 @@ using Progress = std::function<void(size_t, size_t)>;
 
 inline Text decode(const std::string& s) {
     Text out;
+    out.reserve(s.size());
     for (size_t i = 0; i < s.size();) {
         auto lead = static_cast<unsigned char>(s[i++]);
         char32_t cp = lead, minimum = 0;
@@ -44,6 +47,7 @@ inline Text decode(const std::string& s) {
 
 inline std::string encode(const Text& s) {
     std::string out;
+    out.reserve(s.size());
     for (auto cp : s) {
         if (cp < 0x80) out += static_cast<char>(cp);
         else if (cp < 0x800) {
@@ -61,6 +65,67 @@ inline std::string encode(const Text& s) {
         } else throw std::runtime_error("Invalid Unicode scalar");
     }
     return out;
+}
+
+struct Utf8Metrics { size_t chars = 0, newlines = 0; };
+// Validate and count without allocating decoded text. Logs are usually ASCII;
+// inspect eight ASCII bytes together using unaligned-safe, portable word loads.
+inline Utf8Metrics measure_utf8(std::string_view raw) {
+    Utf8Metrics result;
+    constexpr uint64_t high = 0x8080808080808080ULL;
+    constexpr uint64_t low = 0x7f7f7f7f7f7f7f7fULL;
+    constexpr uint64_t ones = 0x0101010101010101ULL;
+    size_t i = 0;
+    while (i < raw.size()) {
+        while (raw.size() - i >= sizeof(uint64_t)) {
+            uint64_t word;
+            std::memcpy(&word, raw.data() + i, sizeof(word));
+            if (word & high) break;
+            if ((word - ones) & ~word & high) throw std::runtime_error("Binary files are not supported");
+            auto x = word ^ (ones * static_cast<unsigned char>('\n'));
+            // Unlike the zero-byte existence test above, this mask marks each
+            // equal byte exactly, without cross-byte borrow false positives.
+            auto equal = ~(((x & low) + low) | x | low);
+            result.newlines += static_cast<size_t>(__builtin_popcountll(equal));
+            result.chars += sizeof(word); i += sizeof(word);
+        }
+        if (i == raw.size()) break;
+        auto lead = static_cast<unsigned char>(raw[i++]);
+        if (!lead) throw std::runtime_error("Binary files are not supported");
+        char32_t cp = lead, minimum = 0;
+        int remaining = 0;
+        if (lead >= 0xc2 && lead <= 0xdf) { cp = lead & 31; remaining = 1; minimum = 0x80; }
+        else if (lead >= 0xe0 && lead <= 0xef) { cp = lead & 15; remaining = 2; minimum = 0x800; }
+        else if (lead >= 0xf0 && lead <= 0xf4) { cp = lead & 7; remaining = 3; minimum = 0x10000; }
+        else if (lead >= 0x80) throw std::runtime_error("Invalid UTF-8");
+        while (remaining--) {
+            if (i == raw.size()) throw std::runtime_error("Truncated UTF-8");
+            auto next = static_cast<unsigned char>(raw[i++]);
+            if ((next & 0xc0) != 0x80) throw std::runtime_error("Invalid UTF-8 continuation");
+            cp = (cp << 6) | (next & 63);
+        }
+        if (cp < minimum || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff))
+            throw std::runtime_error("Invalid Unicode scalar");
+        ++result.chars;
+        if (cp == U'\n') ++result.newlines;
+    }
+    return result;
+}
+// Preserve lone CR characters, remove only the CR in CRLF, and compact in place.
+inline size_t normalize_crlf(char* bytes, size_t length, bool& crlf) {
+    size_t read = 0, write = 0;
+    while (read < length) {
+        auto found = static_cast<const char*>(std::memchr(bytes + read, '\r', length - read));
+        size_t at = found ? static_cast<size_t>(found - bytes) : length;
+        size_t count = at - read;
+        if (write != read && count) std::memmove(bytes + write, bytes + read, count);
+        write += count;
+        if (!found) break;
+        if (at + 1 < length && bytes[at + 1] == '\n') crlf = true;
+        else bytes[write++] = '\r';
+        read = at + 1;
+    }
+    return write;
 }
 
 // All offsets and lengths are 64-bit on supported builds. Text lives in immutable
@@ -86,7 +151,7 @@ private:
     mutable std::unordered_map<size_t, std::list<Entry>::iterator> lookup_;
     mutable size_t cache_bytes_ = 0;
 
-    static void write_at(int fd, const std::string& s, size_t offset) {
+    static void write_at(int fd, std::string_view s, size_t offset) {
         size_t done = 0;
         while (done < s.size()) {
             auto n = pwrite(fd, s.data() + done, s.size() - done, static_cast<off_t>(offset + done));
@@ -114,14 +179,23 @@ public:
     bool paged() const { return file_ != nullptr; }
     size_t cache_bytes() const { return cache_bytes_; }
     size_t backing_bytes() const { return length_; }
-    Page append(const Text& text) {
-        auto raw = encode(text);
+    void prepare_load(size_t bytes) {
+        if (file_) return;
+        if (bytes > threshold_) spill();
+        else memory_.reserve(bytes);
+    }
+    // The loader has already validated raw bytes and computed these metrics.
+    Page append_utf8(std::string_view raw, Utf8Metrics metrics) {
         if (!file_ && length_ + raw.size() > threshold_) spill();
-        Page page{length_, raw.size(), text.size(), static_cast<size_t>(std::count(text.begin(), text.end(), U'\n'))};
+        Page page{length_, raw.size(), metrics.chars, metrics.newlines};
         if (file_) write_at(fileno(file_), raw, length_);
-        else memory_ += raw;
+        else memory_.append(raw.data(), raw.size());
         length_ += raw.size();
         return page;
+    }
+    Page append(const Text& text) {
+        auto raw = encode(text);
+        return append_utf8(raw, {text.size(), static_cast<size_t>(std::count(text.begin(), text.end(), U'\n'))});
     }
     std::shared_ptr<const Decoded> get(const Page& page) const {
         auto it = lookup_.find(page.offset);
@@ -229,6 +303,31 @@ class Document {
             result = merge(result, node({page, 0, page.chars, page.newlines}));
         }
         return result;
+    }
+    // Cartesian-tree construction allocates each initial node once, in linear
+    // time, with the same random-priority invariant used by persistent edits.
+    static Root indexed(const std::vector<Piece>& pieces) {
+        if (pieces.empty()) return {};
+        const size_t none = pieces.size();
+        struct Link { size_t left, right; uint64_t rank; };
+        std::vector<Link> links;
+        std::vector<size_t> stack;
+        links.reserve(pieces.size()); stack.reserve(pieces.size());
+        for (size_t i = 0; i < pieces.size(); ++i) {
+            links.push_back({none, none, priority()});
+            size_t last = none;
+            while (!stack.empty() && links[stack.back()].rank < links[i].rank) {
+                last = stack.back(); stack.pop_back();
+            }
+            links[i].left = last;
+            if (!stack.empty()) links[stack.back()].right = i;
+            stack.push_back(i);
+        }
+        auto build = [&](auto&& self, size_t i) -> Root {
+            if (i == none) return {};
+            return std::make_shared<Node>(pieces[i], self(self, links[i].left), self(self, links[i].right), links[i].rank);
+        };
+        return build(build, stack.front());
     }
     using Visitor = std::function<bool(const Text&, size_t, size_t, size_t)>;
     bool visit(const Root& n, size_t base, size_t start, size_t end,
@@ -409,50 +508,44 @@ public:
         auto total = static_cast<size_t>(end);
         input.seekg(0);
         Document doc(threshold);
-        std::string pending;
-        bool pending_cr = false;
-        crlf = false;
+        doc.store_->prepare_load(total);
+        std::vector<Piece> pieces;
+        pieces.reserve(total / PageStore::page_bytes + 1);
         std::vector<char> block(PageStore::page_bytes);
-        auto append_valid = [&](bool final) {
-            size_t cut = pending.size();
-            if (!final && cut) {
-                size_t lead = cut - 1;
-                while (lead && (static_cast<unsigned char>(pending[lead]) & 0xc0) == 0x80) --lead;
-                auto c = static_cast<unsigned char>(pending[lead]);
-                size_t required = c < 0x80 ? 1 : c >= 0xc2 && c <= 0xdf ? 2 : c >= 0xe0 && c <= 0xef ? 3 : c >= 0xf0 && c <= 0xf4 ? 4 : 1;
-                if (cut - lead < required) cut = lead;
-            }
-            if (cut) {
-                auto text = decode(pending.substr(0, cut));
-                doc.root_ = merge(doc.root_, doc.added(text));
-                pending.erase(0, cut);
-            }
-        };
-        size_t scanned = 0;
+        size_t scanned = 0, carry = 0;
+        crlf = false;
         if (progress) progress(0, total);
-        while (scanned < total) {
-            auto wanted = std::min(block.size(), total - scanned);
-            input.read(block.data(), static_cast<std::streamsize>(wanted));
+        while (scanned < total || carry) {
+            auto wanted = std::min(block.size() - carry, total - scanned);
+            input.read(block.data() + carry, static_cast<std::streamsize>(wanted));
             auto n = static_cast<size_t>(input.gcount());
             if (n != wanted) throw std::runtime_error("File was truncated or unreadable while indexing: " + name);
-            for (size_t i = 0; i < n; ++i) {
-                char c = block[i];
-                if (!c) throw std::runtime_error("Binary files are not supported");
-                if (pending_cr) {
-                    if (c == '\n') crlf = true;
-                    else pending += '\r';
-                    pending_cr = false;
-                }
-                if (c == '\r') pending_cr = true;
-                else pending += c;
-            }
-            append_valid(false);
             scanned += n;
+            size_t length = carry + n, cut = length;
+            if (scanned < total && cut) {
+                // Keep a trailing CR until its next byte is known. Likewise,
+                // never split a multi-byte Unicode scalar across stored pages.
+                if (block[cut - 1] == '\r') --cut;
+                if (cut) {
+                    size_t lead = cut - 1;
+                    while (lead && (static_cast<unsigned char>(block[lead]) & 0xc0) == 0x80) --lead;
+                    auto c = static_cast<unsigned char>(block[lead]);
+                    size_t required = c < 0x80 ? 1 : c >= 0xc2 && c <= 0xdf ? 2 : c >= 0xe0 && c <= 0xef ? 3 : c >= 0xf0 && c <= 0xf4 ? 4 : 1;
+                    if (cut - lead < required) cut = lead;
+                }
+            }
+            auto normalized = normalize_crlf(block.data(), cut, crlf);
+            if (normalized) {
+                std::string_view raw(block.data(), normalized);
+                auto page = doc.store_->append_utf8(raw, measure_utf8(raw));
+                pieces.push_back({page, 0, page.chars, page.newlines});
+            }
+            carry = length - cut;
+            if (carry) std::memmove(block.data(), block.data() + cut, carry);
             if (progress) progress(scanned, total);
         }
         if (input.bad()) throw std::runtime_error("Read failed: " + name);
-        if (pending_cr) pending += '\r';
-        append_valid(true);
+        doc.root_ = indexed(pieces);
         return doc;
     }
 };

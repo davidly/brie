@@ -64,6 +64,7 @@ class Terminal {
  if(b==27) { b=byte(45); if(b<0)return {Escape}; if(b=='['||b=='O') { std::string s; for(int i=0;i<100;++i) { int c=byte(100);if(c<0)return {};s+=static_cast<char>(c);if(c>=0x40&&c<=0x7e)break; } Event e=sequence(s); if(e.key==Paste) { std::string raw; while(!stopping) { int c=byte();if(c==-2)break;if(c<0)continue;raw+=static_cast<char>(c); if(raw.size()>=6&&raw.compare(raw.size()-6,6,"\033[201~")==0) {raw.resize(raw.size()-6);break;} } try{ e.paste=decode(raw); }catch(...){e.paste=U"[invalid UTF-8 paste]";} Text clean; for(size_t i=0;i<e.paste.size();++i) { auto c=e.paste[i];if(c==U'\r') {clean+=U'\n';if(i+1<e.paste.size()&&e.paste[i+1]==U'\n')++i;}else if(c>=32||c==U'\n'||c==U'\t')clean+=c;}e.paste=std::move(clean); } return e; } alt=true; }
  char32_t cp=static_cast<char32_t>(b); if(b>=128) { int n=(b&0xe0)==0xc0?1:(b&0xf0)==0xe0?2:(b&0xf8)==0xf0?3:-1;if(n<0)return {}; std::string s(1,static_cast<char>(b));while(n--) {int c=byte(100);if(c<128||c>191)return {};s+=static_cast<char>(c);}try{cp=decode(s)[0];}catch(...){return {};} }
  auto e=ascii(cp);e.alt=alt;
+ if(option&&!alt&&cp==U'–')return {Character,U'-',true}; // US Option+Minus
  if(option&&!alt) { const Text chars=U"å∫ç∂´ƒ©˙ˆ∆˚¬µ˜øπœ®ß†¨√∑≈¥Ω";auto p=chars.find(cp);if(p!=Text::npos){e={Character,static_cast<char32_t>(U'a'+p),true};} }
  return e; }
 };

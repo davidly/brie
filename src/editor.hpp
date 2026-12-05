@@ -14,11 +14,16 @@ struct Pos {
 enum class Mark { None, Exclusive, Inclusive, Line, Column };
 struct State { Document document; Pos cursor; size_t revision; };
 struct Scrap { Text text; Mark kind = Mark::None; };
+// A typing burst starts at the insertion point. Retain that boundary so typing
+// at the left end of a reverse mark does not leave the new characters unmarked
+// when the cursor advances. Navigation resumes the usual anchor/cursor geometry.
+struct TypingMark { Pos start, cursor, anchor; Mark kind; };
 
 struct Buffer {
     Document document;
     Pos cursor{}, anchor{};
     Mark mark = Mark::None;
+    std::optional<TypingMark> typing_mark;
     std::string path;
     bool crlf = false;
     size_t revision = 0, saved = 0, serial = 0;
@@ -55,8 +60,14 @@ struct Buffer {
     template<class Fn> void edit(Fn fn) {
         State before{document, cursor, revision};
         auto old_mark = mark;
+        auto old_anchor = anchor;
+        auto old_typing = typing_mark;
         try { fn(); }
-        catch (...) { document = before.document; cursor = before.cursor; revision = before.revision; mark = old_mark; throw; }
+        catch (...) {
+            document = before.document; cursor = before.cursor; revision = before.revision;
+            mark = old_mark; anchor = old_anchor; typing_mark = old_typing;
+            throw;
+        }
         undo_stack.push_back(std::move(before));
         if (undo_stack.size() > 500) undo_stack.erase(undo_stack.begin());
         redo_stack.clear();
@@ -72,38 +83,59 @@ struct Buffer {
         clear_mark();
         return true;
     }
+    void reset_typing() { typing_mark.reset(); }
+    bool typing_selection() const {
+        return typing_mark && typing_mark->kind == mark && typing_mark->cursor == cursor && typing_mark->anchor == anchor;
+    }
+    std::pair<Pos, Pos> mark_bounds() const {
+        Pos lo = anchor, hi = cursor;
+        if (mark == Mark::Column) {
+            lo = {std::min(anchor.row, cursor.row), std::min(anchor.col, cursor.col)};
+            hi = {std::max(anchor.row, cursor.row), std::max(anchor.col, cursor.col)};
+            if (typing_selection()) {
+                lo = {std::min(lo.row, typing_mark->start.row), std::min(lo.col, typing_mark->start.col)};
+                hi = {std::max(hi.row, typing_mark->start.row), std::max(hi.col, typing_mark->start.col)};
+            }
+        } else {
+            if (hi < lo) std::swap(lo, hi);
+            if (typing_selection()) {
+                if (typing_mark->start < lo) lo = typing_mark->start;
+                if (hi < typing_mark->start) hi = typing_mark->start;
+            }
+        }
+        return {lo, hi};
+    }
     std::pair<size_t, size_t> range() const {
-        size_t a = offset(anchor), b = offset(cursor);
-        if (a > b) std::swap(a, b);
+        auto bounds = mark_bounds();
+        size_t a = offset(bounds.first), b = offset(bounds.second);
         if (mark == Mark::Inclusive && b < document.length()) ++b;
         if (mark == Mark::Line) {
-            auto lo = std::min(anchor.row, cursor.row), hi = std::max(anchor.row, cursor.row);
-            a = document.line_start(lo);
-            b = hi + 1 < line_count() ? document.line_start(hi + 1) : document.length();
+            a = document.line_start(bounds.first.row);
+            b = bounds.second.row + 1 < line_count() ? document.line_start(bounds.second.row + 1) : document.length();
         }
         return {a, b};
     }
     bool selected(Pos p) const {
         if (mark == Mark::None) return false;
+        auto bounds = mark_bounds();
+        auto lo = bounds.first, hi = bounds.second;
         if (mark == Mark::Column)
-            return p.row >= std::min(anchor.row, cursor.row) && p.row <= std::max(anchor.row, cursor.row) &&
-                   p.col >= std::min(anchor.col, cursor.col) && p.col <= std::max(anchor.col, cursor.col);
-        // Compare positions directly; rendering a mark must not seek for every cell.
-        Pos lo = anchor, hi = cursor;
-        if (hi < lo) std::swap(lo, hi);
+            return p.row >= lo.row && p.row <= hi.row && p.col >= lo.col && p.col <= hi.col;
         if (mark == Mark::Line) return p.row >= lo.row && p.row <= hi.row;
         return !(p < lo) && (p < hi || (mark == Mark::Inclusive && p == hi));
     }
-    void clear_mark() { mark = Mark::None; clamp(); }
+    void clear_mark() { mark = Mark::None; reset_typing(); clamp(); }
     void toggle(Mark m) {
+        reset_typing();
         if (mark == m) clear_mark();
         else { mark = m; clamp(); anchor = cursor; }
     }
     Scrap copy() const {
         if (mark == Mark::Column) {
             Text t;
-            auto a = std::min(anchor.col, cursor.col), b = std::max(anchor.col, cursor.col);
-            auto lo = std::min(anchor.row, cursor.row), hi = std::max(anchor.row, cursor.row);
+            auto bounds = mark_bounds();
+            auto a = bounds.first.col, b = bounds.second.col;
+            auto lo = bounds.first.row, hi = bounds.second.row;
             for (size_t r = lo; r <= hi; ++r) {
                 if (r > lo) t += U'\n';
                 auto part = line(r, a, b - a + 1);
@@ -120,8 +152,9 @@ struct Buffer {
     }
     void erase_mark() {
         if (mark == Mark::Column) {
-            size_t a = std::min(anchor.col, cursor.col), b = std::max(anchor.col, cursor.col);
-            auto lo = std::min(anchor.row, cursor.row), hi = std::max(anchor.row, cursor.row);
+            auto bounds = mark_bounds();
+            auto a = bounds.first.col, b = bounds.second.col;
+            auto lo = bounds.first.row, hi = bounds.second.row;
             for (size_t r = hi;; --r) {
                 auto length = line_length(r);
                 if (a < length) document.replace(document.line_start(r) + a, std::min(b - a + 1, length - a), U"");
@@ -136,10 +169,27 @@ struct Buffer {
     void insert(const Text& s, bool overwrite = false) {
         if (s.empty()) return;
         edit([&] {
-            if (mark != Mark::None) erase_mark();
-            auto o = offset(cursor);
-            size_t count = overwrite && s.find(U'\n') == Text::npos ? std::min(s.size(), line_length(cursor.row) - cursor.col) : 0;
-            document.replace(o, count, s); cursor = position(o + s.size());
+            auto start = typing_selection() ? typing_mark->start : cursor;
+            auto before = cursor;
+            auto o = offset(cursor), length = line_length(cursor.row);
+            size_t padding = cursor.col > length ? cursor.col - length : 0;
+            size_t count = overwrite && s.find(U'\n') == Text::npos && !padding
+                ? std::min(s.size(), length - cursor.col) : 0;
+            Text inserted(padding, U' '); inserted += s;
+            document.replace(o, count, inserted);
+            cursor = position(o + inserted.size());
+            if (mark != Mark::None) {
+                // Anchors after the insertion follow their original text. An
+                // anchor at the insertion point stays before the new text.
+                if (before < anchor) {
+                    if (anchor.row == before.row) {
+                        size_t tail = anchor.col - before.col;
+                        tail = tail > count ? tail - count : 0;
+                        anchor = {cursor.row, cursor.col + tail};
+                    } else anchor.row += cursor.row - before.row;
+                }
+                typing_mark = TypingMark{start, cursor, anchor, mark};
+            } else reset_typing();
         });
     }
     void erase(bool backward) {
@@ -201,9 +251,10 @@ struct Buffer {
         if (cursor.col >= line_length(cursor.row) || !word(document.at(o))) return;
         a = document.skip_while(o, true, word);
         z = document.skip_while(o, false, word);
-        anchor = position(a); cursor = position(z); mark = Mark::Exclusive;
+        reset_typing(); anchor = position(a); cursor = position(z); mark = Mark::Exclusive;
     }
     void horizontal(bool right, bool word) {
+        reset_typing();
         if (mark == Mark::Column) {
             if (!word || cursor.col >= line_length(cursor.row)) {
                 if (right) ++cursor.col;
@@ -252,7 +303,7 @@ struct Buffer {
             if (!result) document.matches(needle, 0, next, false, found, progress);
         }
         if (!result) return false;
-        cursor = position(*result); mark = Mark::None;
+        cursor = position(*result); clear_mark();
         return true;
     }
     size_t replace_all(const Text& needle, const Text& replacement, const Progress& progress = {}) {

@@ -27,7 +27,7 @@ copy for CI or sanitizer builds, use `-DBRIE_COPY_TO_BIN=OFF`.
 The original executable remains available at `./build/brie`.
 
 `./build/brie` starts an unnamed buffer. Multiple file arguments open multiple
-buffers; use Alt+B to choose one. Names after `--` may start with a dash.
+buffers; use Alt+N / Alt+Minus to cycle through them, or Alt+B to choose one. Names after `--` may start with a dash.
 
 Optional installation:
 
@@ -37,8 +37,8 @@ cmake --install build --prefix "$HOME/.local"
 
 Add `~/.local/bin` to your PATH to run `brie` anywhere.
 
-Developed and tested on macOS. The terminal implementation uses POSIX APIs shared
-with Linux; Linux has not yet been exercised in a VM. Windows needs a replacement
+Developed and tested on macOS and Ubuntu 26.04 ARM64 (GCC 15.2). The terminal
+implementation uses POSIX APIs shared by both systems. Windows needs a replacement
 terminal/file platform layer.
 
 ## Mac and terminal setup
@@ -89,7 +89,7 @@ Insert keys. Cmd+C/V are controlled by the terminal, not Brie.
 
 ## Keys
 
-F1 opens a scrollable reference inside the editor. Esc cancels a prompt or clears
+F12 opens a scrollable reference inside the editor. Esc cancels a prompt or clears
 a mark. Alt+X and Ctrl+Q prompt about each modified buffer before exiting.
 
 | Action | Brief key | Laptop alternative |
@@ -99,6 +99,8 @@ a mark. Alt+X and Ctrl+Q prompt about each modified buffer before exiting.
 | Save as | Alt+O | |
 | Exit | Alt+X | Ctrl+Q |
 | Buffer list | Alt+B | |
+| Next open buffer (wraps) | Alt+N | |
+| Previous open buffer (wraps) | Alt+Minus | |
 | Copy mark, or current line without a mark | Keypad + | Ctrl+C |
 | Cut mark, or current line without a mark | Keypad - | Ctrl+X |
 | Paste scrap | Insert | Ctrl+V |
@@ -120,10 +122,11 @@ a mark. Alt+X and Ctrl+Q prompt about each modified buffer before exiting.
 | Repeat search backward | Alt+F5 | |
 | Replace all literal occurrences, with confirmation | F6 | |
 | Use word at cursor as replacement search text | Alt+T | |
-| Split pane horizontally | F3 | |
-| Close pane | F4 | |
+| Split pane in chosen direction | F3, then Arrow | |
+| Close neighboring pane | F4, then Arrow | |
 | Toggle focused pane zoom | Alt+F2 | |
-| Switch pane | Alt+Arrow | |
+| Switch pane | F1, then Arrow | Alt+Arrow |
+| Help | F12 | Fn+F12 on some Mac keyboards |
 | Open shell; `exit` returns to Brie | Alt+Z | |
 
 Keypad operators are distinguished when the terminal sends application-keypad
@@ -145,7 +148,12 @@ The rectangle highlights virtual space without adding characters to the file.
 Copy pads missing columns with spaces so the scrap retains its rectangular shape;
 cut removes only characters that actually exist. Clearing the mark returns the
 cursor to the line end if it was in virtual space. Pressing the same
-mark key again clears it. Typing or pasting replaces a mark. Copy clears the mark;
+mark key again clears it. Typing inserts at the cursor without deleting the
+marked text, keeps the mark active, and includes the inserted text in the mark.
+This also applies to Enter, Tab and terminal bracketed paste. Typing in virtual
+column space pads only the current line to reach the cursor. Alt+I overwrite mode
+still overwrites characters at the cursor without deleting the marked region.
+Ctrl+V/Insert scrap pasting still replaces a mark. Copy clears the mark;
 cut removes it. Copy/cut without a mark uses the whole line. Line scraps paste at
 the beginning of the current line. Column scraps paste as a rectangle and pad
 short destination lines with spaces. The scrap is internal and shared by buffers.
@@ -156,6 +164,59 @@ all**, not an interactive per-occurrence query; replacement text is literal too.
 Alt+T seeds that operation with the current word, and can match inside longer
 words. Prompts accept text, Backspace, Enter and Esc; Backspace edits their default
 value. Bookmarks belong to each buffer and retain their coordinates after edits.
+
+## Opening files with Tab completion
+
+Press Alt+E, type part of a path, and press Tab to list matching files. With an
+empty prompt, Tab lists all entries in the current working directory, including
+hidden files. Matches use a literal, case-sensitive filename prefix; directories
+sort first and end in `/`.
+
+Use Up/Down to highlight a match, PageUp/PageDown to scroll, Home/End to jump to
+the first/last match, and Enter to open the highlighted file. Enter on a directory
+browses inside it and shows its contents. Further typing or Backspace filters the
+list; another Tab cycles through choices. Esc dismisses the list while preserving
+the typed prefix, and a second Esc cancels Alt+E. If there are no matches, Enter
+uses the typed name so you can create a new file. You can still type an entire
+filename and press Enter without using the list.
+
+Relative and absolute paths, `~/` home paths, filenames with spaces, and UTF-8
+filenames are supported. Browsing does not change the editor's working directory.
+Completion reads directory metadata, not the contents of matching files. The list
+uses the same incremental renderer as the editor.
+
+## Switching panes and help
+
+Press **F3**, release it, then choose where the new pane goes with an arrow:
+Left/Right splits side by side; Up/Down puts the new pane above/below the current
+one. The new pane is focused and initially shows the same buffer. Only the focused
+pane is divided, so you can combine both kinds of split into nested layouts.
+Esc or another F3 cancels without clearing a text mark. Unrelated keys cancel the
+prefix and run normally. Splits need at least 16 columns and 4 rows per resulting
+pane; a failed split leaves the layout untouched. Splitting while zoomed restores
+the underlying layout and divides the focused pane there.
+
+Press **F4**, release it, then press an arrow to close the neighboring pane in
+that direction. The current pane stays focused, with its cursor and mark intact.
+The target uses the same cursor-aligned geometry as F1, but never wraps: if there
+is no pane in that direction, nothing is closed. Esc or another F4 cancels;
+unrelated keys cancel the prefix and run normally. The last pane cannot be closed.
+The closed pane's sibling fills its parent area; its buffer, edits, and undo
+history remain available through buffer switching. The layout tree preserves split
+proportions when the terminal resizes, including shrinking and growing it again.
+
+Press **F1**, release it, then press an arrow to switch panes. Focus moves toward
+the arrow to a neighbor aligned with the text cursor, wrapping to the opposite edge when necessary.
+Along an axis with no aligned neighbors (Left/Right in a purely vertical stack,
+for example), Up/Left retains the previous-pane and Down/Right the next-pane
+behavior. The arrow changes focus without moving the text cursor. This also
+works while zoomed, using the underlying layout. Alt+Arrow is a direct alternative.
+Esc or another F1 cancels without clearing a mark; unrelated keys run normally.
+With one pane, the arrow leaves its text cursor alone.
+
+**F12** opens the key reference and closes it again; Esc or Enter also closes help.
+The editor's bottom status row shows **F12 Help**, including beside messages.
+Mac keyboards may require Fn+F1 and Fn+F12 for those function keys.
 
 ## Screen updates
 
@@ -198,6 +259,12 @@ Alt+E leaves the previous buffer open.
 
 The storage design:
 
+- Initial indexing validates/counts UTF-8 directly in byte pages, normalizes CRLF
+  in place, and copies those bytes into the snapshot. It does not expand the whole
+  input to UTF-32 and encode it again. ASCII runs are checked eight bytes at a time
+  without alignment requirements; non-ASCII scalars still receive strict UTF-8
+  validation. The initial Cartesian tree is built in linear time, allocating each
+  node once. Original pages use the full 64 KiB budget where possible.
 - Immutable UTF-8 pages hold at most 64 KiB. An LRU cache budgets **8 MiB per backing
   store** for decoded pages and estimated cache overhead. Text is paged on demand;
   the original file is not mapped into the process address space.
@@ -241,6 +308,37 @@ ordinary small edits append only their changed text. Metadata and undo structure
 remain in RAM, so memory is small relative to the file, rather than a fixed total
 independent of file size and edit history. There is no swap-file recovery yet.
 
+## Indexing performance
+
+An Ubuntu ARM64/GCC 15.2 Release comparison used the same generated, cached log
+files and three runs per version. For a **455 MiB LF log**, median launch-to-first-
+usable-editor-frame time fell from **2.89 s to 0.086 s** (about 34×). The full initial
+line count was checked in both versions. These are synthetic cached-file results;
+physical reads and temporary-file storage can dominate a cold open. The loader
+still scans and validates every input byte and preserves an independent snapshot.
+
+A separate index-only benchmark (including first text access) measured:
+
+| Fixture | Previous median | Optimized median |
+| --- | ---: | ---: |
+| 455 MiB ASCII/LF log | 3.40 s | 0.084 s |
+| 64 MiB ASCII/CRLF log | 0.472 s | 0.015 s |
+| 64 MiB UTF-8 log | 0.407 s | 0.018 s |
+
+Build the optional standalone benchmark to measure your own file. It does not
+change that file; it opens it using the normal snapshot/indexing path:
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBRIE_BUILD_BENCHMARKS=ON
+cmake --build build --target brie_index_bench -j
+./build/brie_index_bench /path/to/large.log 3
+```
+
+Each JSON output line reports wall time, CPU time, exact line/character counts,
+and the process's peak RSS. Peak RSS is cumulative across runs and excludes the
+OS page cache and temporary-filesystem storage. Benchmark fixtures and generated
+reports are not required to build the editor.
+
 ## Files and implementation
 
 UTF-8 pages are decoded to Unicode scalar values on demand. Tabs use eight-column
@@ -260,7 +358,10 @@ termination restores terminal state where possible but does not save buffers.
 
 Multiple panes have independent scroll positions and may show different buffers.
 Panes showing the same buffer share its cursor and mark. Closing a pane leaves
-its buffer available through Alt+B. Undo/redo restores cursor and text; history is
+its buffer available through Alt+B. Alt+N and Alt+Minus cycle forward/backward in
+opening order, wrapping at either end. They change only the focused pane and keep
+each buffer's cursor, mark, edits and undo history. With one buffer they do nothing.
+Undo/redo restores cursor and text; history is
 limited to 500 edits per buffer. F2 resizing, macros, compiler integration,
 configurable bindings and an OS clipboard bridge are not implemented.
 
@@ -272,15 +373,21 @@ Source layout:
 - `src/terminal.hpp`: terminal lifecycle, input decoding and cancellation queuing.
 - `src/terminal_setup.hpp`: optional macOS Terminal.app profile configuration.
 - `src/screen.hpp`: styled cell frames and incremental terminal output.
+- `src/panes.hpp`: nested directional split layout, spatial navigation and closing.
+- `src/file_completion.hpp`: prefix matching, path expansion and file-list navigation.
 - `src/main.cpp`: layout, prompts, panes and Brief command dispatch.
 - `tests/tests.cpp`: editing commands and keyboard decoder checks.
 - `tests/document.cpp`: randomized storage tests, cancellation and large-file checks.
 - `tests/terminal.py`: basic pseudoterminal integration checks in both storage modes.
 - `tests/paged_terminal.py`: huge-line editing and copying between buffers.
 - `tests/screen.cpp`: incremental output, wide glyphs and invalidation.
+- `tests/panes.cpp`: directional layout, neighbors, closing and resize geometry.
+- `tests/splits_terminal.py`: F3 directions, nested panes and terminal rendering.
 - `tests/rendering_terminal.py`: terminal output volume, idle behavior, selection
   updates, frame layout and resizing.
 - `tests/vt.py`: terminal screen model used to verify partial redraws.
+- `tests/file_completion.cpp`: filename matching and path handling.
+- `tests/completion_terminal.py`: Alt+E browsing, selection and cancellation.
 
 ## Test
 
@@ -292,7 +399,8 @@ ctest --test-dir build --output-on-failure
 Python 3 enables terminal integration tests. Storage tests compare randomized
 edits and saved tree roots with a reference string, exercise page-boundary UTF-8
 and CRLF, forward/backward search, dense replacement, paging after growth, and
-operation cancellation. macOS profile setup tests use in-memory dictionaries and
+operation cancellation, strict fast-path UTF-8 validation, CRLF split boundaries,
+exact newline counting, source truncation and append-during-index behavior. macOS profile setup tests use in-memory dictionaries and
 do not modify your Terminal preferences.
 
 The optional gigabyte test creates and removes a real file slightly larger than
