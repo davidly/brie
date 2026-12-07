@@ -3,10 +3,16 @@
 #include <cstdlib>
 #include <fstream>
 #include <iomanip>
-#include <unistd.h>
+#include <sstream>
 
 namespace brie {
 inline std::filesystem::path session_path() {
+#ifdef _WIN32
+    auto local = windows_env(L"LOCALAPPDATA");
+    if (local.is_absolute()) return local / "brie/session.state";
+    auto home = home_directory();
+    return home.empty() ? std::filesystem::path() : home / "AppData/Local/brie/session.state";
+#else
 #ifndef __APPLE__
     if (const char* state = std::getenv("XDG_STATE_HOME"))
         if (std::filesystem::path(state).is_absolute())
@@ -18,6 +24,7 @@ inline std::filesystem::path session_path() {
     return std::filesystem::path(home) / "Library/Application Support/brie/session.state";
 #else
     return std::filesystem::path(home) / ".local/state/brie/session.state";
+#endif
 #endif
 }
 struct Session { std::string path; Pos cursor; };
@@ -31,8 +38,8 @@ inline std::optional<Session> read_session(const std::filesystem::path& path) {
             row.empty() || col.empty() ||
             row.find_first_not_of("0123456789") != std::string::npos ||
             col.find_first_not_of("0123456789") != std::string::npos ||
-            !std::filesystem::path(session.path).is_absolute() ||
-            !std::filesystem::is_regular_file(session.path)) return {};
+            !file_path(session.path).is_absolute() ||
+            !std::filesystem::is_regular_file(file_path(session.path))) return {};
         auto r = std::stoull(row), c = std::stoull(col);
         session.cursor = {static_cast<size_t>(r), static_cast<size_t>(c)};
         if (session.cursor.row != r || session.cursor.col != c) return {};
@@ -41,26 +48,16 @@ inline std::optional<Session> read_session(const std::filesystem::path& path) {
 }
 inline void write_session(const std::filesystem::path& path, const Buffer& buffer) noexcept {
     if (path.empty() || buffer.path.empty()) return;
-    std::string temporary;
     try {
-        auto file = std::filesystem::absolute(buffer.path).lexically_normal().string();
+        auto file = std::filesystem::absolute(file_path(buffer.path)).lexically_normal();
         if (!std::filesystem::is_regular_file(file)) return;
         std::filesystem::create_directories(path.parent_path());
-        auto pattern = path.string() + ".XXXXXX";
-        std::vector<char> name(pattern.begin(), pattern.end());
-        name.push_back('\0');
-        int fd = mkstemp(name.data());
-        if (fd < 0) return;
-        close(fd);
-        temporary = name.data();
-        std::ofstream output(temporary, std::ios::trunc);
-        output << "brie-session-1\n" << std::quoted(file) << '\n'
+        AtomicFile output(path);
+        std::ostringstream record;
+        record << "brie-session-1\n" << std::quoted(utf8_path(file)) << '\n'
                << buffer.cursor.row << ' ' << buffer.cursor.col << '\n';
-        output.close();
-        if (!output) throw std::runtime_error("Cannot write session");
-        std::filesystem::rename(temporary, path);
-    } catch (...) {
-        if (!temporary.empty()) { std::error_code error; std::filesystem::remove(temporary, error); }
-    }
+        output.write(record.str());
+        output.replace(path);
+    } catch (...) {}
 }
 }

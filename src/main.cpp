@@ -6,7 +6,11 @@
 #include "session.hpp"
 #include <iomanip>
 #include <chrono>
+#ifdef _WIN32
+#include <process.h>
+#else
 #include <sys/wait.h>
+#endif
 using namespace brie;
 namespace {
 // Deliberately small, language-neutral lexer. Selection colors take precedence.
@@ -54,14 +58,14 @@ class App {
  }
  void present(Frame frame, int y, int x, bool visible = true) {
     auto output = screen.update(std::move(frame), y, x, visible);
-    if (!output.empty()) std::cout << output << std::flush;
+    term.paint(output);
  }
  Progress operation(const std::string& label) {
-    auto last = std::make_shared<std::chrono::steady_clock::time_point>();
-    return [this, label, last](size_t done, size_t total) {
+    auto last_update = std::make_shared<std::chrono::steady_clock::time_point>();
+    return [this, label, last_update](size_t done, size_t total) {
         auto now = std::chrono::steady_clock::now();
-        if (done < total && now - *last < std::chrono::milliseconds(100)) return;
-        *last = now; term.check_cancel(option); dimensions();
+        if (done < total && now - *last_update < std::chrono::milliseconds(100)) return;
+        *last_update = now; term.check_cancel(option); dimensions();
         auto frame = screen.snapshot(width, height);
         frame.fill(height - 1, 0, width, U' ', CellStyle::Message);
         frame.text(height - 1, 0, " " + label + " " + std::to_string(total ? done * 100 / total : 100) + "%  (Esc cancels)", CellStyle::Message);
@@ -83,7 +87,7 @@ class App {
         CellStyle border = vi == active ? CellStyle::Border : CellStyle::Text;
         frame.fill(layout.top, left, layout.width, U'═', border);
         frame.put(layout.top, left, U'╔', border); frame.put(layout.top, right, U'╗', border);
-        auto name = buf.path.empty() ? std::string("[untitled]") : std::filesystem::path(buf.path).filename().string();
+        auto name = buf.path.empty() ? std::string("[untitled]") : utf8_path(file_path(buf.path).filename());
         auto title = decode(" " + name + (buf.dirty() ? " *" : "") + " ");
         int title_width = 0; for (auto c : title) title_width += cell_width(c);
         frame.text(layout.top, left + std::max(1, (layout.width - title_width) / 2), title, border, layout.width - 2);
@@ -216,7 +220,7 @@ class App {
         draw(label + encode(input), listing ? &completion : nullptr);
         auto e = term.read_key(option);
         if (e.key == Eof) { stopping = 1; return {}; }
-        if (e.key == Escape) {
+        if (e.key == brie::Escape) {
             if (listing) { listing = false; continue; }
             return {};
         }
@@ -254,7 +258,7 @@ class App {
     return {};
  }
  bool confirm(const std::string& q) {auto s=prompt(q+" [y/N] ");return s&&(*s=="y"||*s=="Y");}
- bool save(bool as=false) {auto name=b().path;if(as||name.empty()) {auto s=prompt("Write file: ",name);if(!s||s->empty())return false;name=*s;if(name!=b().path&&std::filesystem::exists(name)&&!confirm("Overwrite "+name+"?"))return false;} b().save(name,operation("Saving"));message="Wrote "+name;return true;}
+ bool save(bool as=false) {auto name=b().path;if(as||name.empty()) {auto s=prompt("Write file: ",name);if(!s||s->empty())return false;name=*s;if(name!=b().path&&std::filesystem::exists(file_path(name))&&!confirm("Overwrite "+name+"?"))return false;} b().save(name,operation("Saving"));message="Wrote "+name;return true;}
  void open() {auto s=prompt("Edit file: ","",true);if(!s||s->empty())return;*s=expand_home(*s);for(size_t i=0;i<buffers.size();++i)if(buffers[i].path==*s){views[active]={i};return;}buffers.push_back(Buffer::load(*s,page_threshold,operation("Indexing")));views[active]={buffers.size()-1};message="Editing "+*s;}
  size_t neighboring_window(int key, bool wrap = true) {
     dimensions();
@@ -321,7 +325,7 @@ class App {
         frame.text(height - 1, 0, " Help | Up/Down scroll | F12 / Esc / Enter return", CellStyle::Status);
         present(std::move(frame), 0, 0, false);
         auto e = term.read_key(option);
-        if (e.key == Escape || e.key == F12 || e.key == Enter) break;
+        if (e.key == brie::Escape || e.key == F12 || e.key == Enter) break;
         if (e.key == Eof) { stopping = 1; break; }
         if (e.key == Down && top + 1 < lines.size()) ++top;
         if (e.key == Up && top) --top;
@@ -329,7 +333,27 @@ class App {
  }
  void search(bool reverse,bool ask) {if(ask||needle.empty()) {auto s=prompt(reverse?"Search backward: ":"Search: ",encode(needle));if(!s)return;needle=decode(*s);}message=b().search(needle,reverse,operation("Searching"))?"Found: "+encode(needle):"Not found: "+encode(needle);}
  void replace(bool word) {Text target=needle;if(word){b().word_mark();if(b().mark==Mark::None){message="Place cursor on a word";return;}target=b().copy().text;}else {auto s=prompt("Replace text: ",encode(target));if(!s||s->empty())return;target=decode(*s);}auto repl=prompt("Replace with: ");if(!repl)return;if(!confirm("Replace all occurrences of "+encode(target)+"?"))return;message="Replaced "+std::to_string(b().replace_all(target,decode(*repl),operation("Replacing")))+" occurrences";needle=target;}
- void shell() {term.suspend();pid_t pid=fork();if(pid==0){const char* shell=getenv("SHELL");if(!shell)shell="/bin/sh";execl(shell,shell,static_cast<char*>(nullptr));_exit(127);}if(pid>0){int status;while(waitpid(pid,&status,0)<0&&errno==EINTR){}}term.resume();screen.invalidate();message=pid<0?"Cannot start shell":"Returned from shell";}
+ void shell() {
+    term.suspend();
+#ifdef _WIN32
+    auto command = windows_env(L"COMSPEC");
+    if (command.empty()) command = L"cmd.exe";
+    bool started = _wspawnlp(_P_WAIT, command.c_str(), command.c_str(), static_cast<wchar_t*>(nullptr)) != -1;
+#else
+    pid_t pid = fork();
+    if (pid == 0) {
+        const char* command = getenv("SHELL");
+        if (!command) command = "/bin/sh";
+        execl(command, command, static_cast<char*>(nullptr));
+        _exit(127);
+    }
+    if (pid > 0) { int status; while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {} }
+    bool started = pid >= 0;
+#endif
+    term.resume();
+    screen.invalidate();
+    message = started ? "Returned from shell" : "Cannot start shell";
+ }
  void move(Event e) {
     auto& buf = b(); auto& p = buf.cursor;
     buf.reset_typing();
@@ -363,14 +387,14 @@ class App {
    return;
   }
   int cancel=command==WindowCommand::Split?F3:command==WindowCommand::Close?F4:F1;
-  if(e.key==Escape||e.key==cancel)return;
+  if(e.key==brie::Escape||e.key==cancel)return;
   // Unrelated keys cancel the prefix, then run normally.
  }
  if(e.key==F1){window_command=WindowCommand::Switch;message="Window: arrows / Esc";return;}
  if(e.key==F3){window_command=WindowCommand::Split;message="Split: arrows / Esc";return;}
  if(e.key==F4){window_command=WindowCommand::Close;message="Close: arrows / Esc";return;}
  if(e.key==Paste){b().insert(e.paste);return;}
- if(e.key==Escape){b().clear_mark();message="Mark cleared";return;}
+ if(e.key==brie::Escape){b().clear_mark();message="Mark cleared";return;}
  if(e.key==KeypadCopy){scrap=b().copy();b().clear_mark();message="Copied to scrap";return;}
  if(e.key==KeypadCut){b().cut(scrap);return;}
  if(e.key==KeypadUndo){b().undo();return;}
@@ -424,21 +448,27 @@ class App {
  }
 };
 }
+#ifdef _WIN32
+int wmain(int argc, wchar_t** argv) {
+    auto argument = [&](int i) { return utf8(argv[i]); };
+#else
 int main(int argc, char** argv) {
+    auto argument = [&](int i) { return std::string(argv[i]); };
+#endif
     setlocale(LC_ALL, "");
     try {
         // Configuration runs before constructing Terminal or entering raw mode.
-        if (argc > 1 && std::string(argv[1]) == "--setup-terminal") {
+        if (argc > 1 && argument(1) == "--setup-terminal") {
             if (argc > 3) throw std::runtime_error(
                 "Usage: brie --setup-terminal [Terminal.app profile name]");
-            return setup_terminal(argc == 3 ? std::optional<std::string>(argv[2])
+            return setup_terminal(argc == 3 ? std::optional<std::string>(argument(2))
                                              : std::nullopt);
         }
         std::vector<std::string> files;
         bool option = false, end = false;
         size_t threshold = PageStore::default_threshold;
         for (int i = 1; i < argc; ++i) {
-            std::string arg = argv[i];
+            std::string arg = argument(i);
             if (!end && arg == "--") { end = true; continue; }
             if (!end && arg == "--help") {
                 std::cout << "Brie - a Brief-style terminal programming editor\n"
@@ -456,7 +486,7 @@ int main(int argc, char** argv) {
             if (!end && arg == "--paged") { threshold = 0; continue; }
             if (!end && arg == "--page-threshold") {
                 if (++i == argc) throw std::runtime_error("--page-threshold needs a size in MiB");
-                std::string value = argv[i];
+                std::string value = argument(i);
                 if (value.empty() || value.find_first_not_of("0123456789") != std::string::npos)
                     throw std::runtime_error("Invalid page threshold");
                 auto mib = std::stoull(value);

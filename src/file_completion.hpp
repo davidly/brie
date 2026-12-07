@@ -1,4 +1,5 @@
 #pragma once
+#include "platform.hpp"
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
@@ -7,8 +8,13 @@
 
 namespace brie {
 inline std::string expand_home(const std::string& path) {
-    if (path == "~" || path.compare(0, 2, "~/") == 0) {
-        if (const char* home = std::getenv("HOME")) return std::string(home) + path.substr(1);
+    if (path == "~" || path.compare(0, 2, "~/") == 0
+#ifdef _WIN32
+        || path.compare(0, 2, "~\\") == 0
+#endif
+       ) {
+        auto home = home_directory();
+        if (!home.empty()) return utf8_path(home) + path.substr(1);
     }
     return path;
 }
@@ -27,16 +33,33 @@ public:
     void update(std::string input) {
         entries.clear(); selected = top = 0; error.clear();
         if (input == "~") input += '/';
+#ifdef _WIN32
+        auto slash = input.find_last_of("/\\");
+        if (slash == std::string::npos && input.size() >= 2 && input[1] == ':') slash = 1;
+#else
         auto slash = input.find_last_of('/');
+#endif
         std::string prefix = slash == std::string::npos ? "" : input.substr(0, slash + 1);
         std::string stem = slash == std::string::npos ? input : input.substr(slash + 1);
-        std::filesystem::path directory = prefix.empty() ? "." : expand_home(prefix);
+        auto directory = file_path(prefix.empty() ? "." : expand_home(prefix));
         std::error_code ec;
         std::filesystem::directory_iterator it(directory, ec), end;
         if (ec) { error = "Cannot list directory: " + ec.message(); return; }
+#ifdef _WIN32
+        auto filter = file_path(stem).native();
+#endif
         while (it != end) {
-            auto name = it->path().filename().string();
-            if (name.compare(0, stem.size(), stem) == 0) {
+            auto filename = it->path().filename();
+            auto name = utf8_path(filename);
+#ifdef _WIN32
+            const auto& native = filename.native();
+            int count = static_cast<int>(filter.size());
+            bool match = !count || (native.size() >= filter.size() &&
+                CompareStringOrdinal(native.data(), count, filter.data(), count, TRUE) == CSTR_EQUAL);
+#else
+            bool match = name.compare(0, stem.size(), stem) == 0;
+#endif
+            if (match) {
                 std::error_code type_error;
                 bool is_dir = it->is_directory(type_error);
                 entries.push_back({name + (is_dir ? "/" : ""), prefix + name + (is_dir ? "/" : ""), is_dir});

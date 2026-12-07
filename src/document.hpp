@@ -15,7 +15,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <vector>
-#include <unistd.h>
+#include "platform.hpp"
 
 namespace brie {
 using Text = std::u32string;
@@ -86,7 +86,7 @@ inline Utf8Metrics measure_utf8(std::string_view raw) {
             // Unlike the zero-byte existence test above, this mask marks each
             // equal byte exactly, without cross-byte borrow false positives.
             auto equal = ~(((x & low) + low) | x | low);
-            result.newlines += static_cast<size_t>(__builtin_popcountll(equal));
+            result.newlines += static_cast<size_t>(((equal >> 7) * ones) >> 56);
             result.chars += sizeof(word); i += sizeof(word);
         }
         if (i == raw.size()) break;
@@ -151,20 +151,26 @@ private:
     mutable std::unordered_map<size_t, std::list<Entry>::iterator> lookup_;
     mutable size_t cache_bytes_ = 0;
 
-    static void write_at(int fd, std::string_view s, size_t offset) {
+    static void write_at(FILE* file, std::string_view s, size_t offset) {
+#ifdef _WIN32
+        if (_fseeki64(file, static_cast<__int64>(offset), SEEK_SET) ||
+            fwrite(s.data(), 1, s.size(), file) != s.size())
+            throw std::runtime_error("Cannot write Brie paging file (check free disk space)");
+#else
         size_t done = 0;
         while (done < s.size()) {
-            auto n = pwrite(fd, s.data() + done, s.size() - done, static_cast<off_t>(offset + done));
+            auto n = pwrite(fileno(file), s.data() + done, s.size() - done, static_cast<off_t>(offset + done));
             if (n < 0 && errno == EINTR) continue;
             if (n <= 0) throw std::runtime_error("Cannot write Brie paging file (check free disk space)");
             done += static_cast<size_t>(n);
         }
+#endif
     }
     void spill() {
         if (file_) return;
-        FILE* temp = tmpfile();
+        FILE* temp = temporary_page_file();
         if (!temp) throw std::runtime_error("Cannot create Brie paging file");
-        try { write_at(fileno(temp), memory_, 0); }
+        try { write_at(temp, memory_, 0); }
         catch (...) { fclose(temp); throw; }
         file_ = temp;
         std::string().swap(memory_);
@@ -188,7 +194,7 @@ public:
     Page append_utf8(std::string_view raw, Utf8Metrics metrics) {
         if (!file_ && length_ + raw.size() > threshold_) spill();
         Page page{length_, raw.size(), metrics.chars, metrics.newlines};
-        if (file_) write_at(fileno(file_), raw, length_);
+        if (file_) write_at(file_, raw, length_);
         else memory_.append(raw.data(), raw.size());
         length_ += raw.size();
         return page;
@@ -206,6 +212,11 @@ public:
         std::string raw(page.bytes, '\0');
         if (!file_) raw.assign(memory_, page.offset, page.bytes);
         else {
+#ifdef _WIN32
+            if (_fseeki64(file_, static_cast<__int64>(page.offset), SEEK_SET) ||
+                fread(raw.data(), 1, page.bytes, file_) != page.bytes)
+                throw std::runtime_error("Cannot read Brie paging file");
+#else
             size_t done = 0;
             while (done < page.bytes) {
                 auto n = pread(fileno(file_), raw.data() + done, page.bytes - done,
@@ -214,6 +225,7 @@ public:
                 if (n <= 0) throw std::runtime_error("Cannot read Brie paging file");
                 done += static_cast<size_t>(n);
             }
+#endif
         }
         auto data = std::make_shared<Decoded>();
         data->text = decode(raw);
@@ -372,7 +384,10 @@ class Document {
 public:
     explicit Document(size_t threshold = PageStore::default_threshold)
         : store_(std::make_shared<PageStore>(threshold)) {
-        static_assert(sizeof(size_t) >= 8 && sizeof(off_t) >= 8, "Brie requires 64-bit file offsets");
+        static_assert(sizeof(size_t) >= 8 && sizeof(std::streamoff) >= 8, "Brie requires 64-bit file offsets");
+#ifndef _WIN32
+        static_assert(sizeof(off_t) >= 8, "Brie requires 64-bit positional I/O");
+#endif
     }
     size_t length() const { return size(root_); }
     size_t line_count() const { return breaks(root_) + 1; }
@@ -498,13 +513,13 @@ public:
         if (!pending.empty()) result.root_ = merge(result.root_, result.added(pending));
         return {std::move(result), count};
     }
-    static Document load(const std::string& name, bool& crlf,
+    static Document load(const std::filesystem::path& name, bool& crlf,
                          size_t threshold = PageStore::default_threshold, const Progress& progress = {}) {
         std::ifstream input(name, std::ios::binary);
-        if (!input) throw std::runtime_error("Cannot open " + name);
+        if (!input) throw std::runtime_error("Cannot open " + utf8_path(name));
         input.seekg(0, std::ios::end);
         auto end = input.tellg();
-        if (end < 0) throw std::runtime_error("Cannot determine file size: " + name);
+        if (end < 0) throw std::runtime_error("Cannot determine file size: " + utf8_path(name));
         auto total = static_cast<size_t>(end);
         input.seekg(0);
         Document doc(threshold);
@@ -519,7 +534,7 @@ public:
             auto wanted = std::min(block.size() - carry, total - scanned);
             input.read(block.data() + carry, static_cast<std::streamsize>(wanted));
             auto n = static_cast<size_t>(input.gcount());
-            if (n != wanted) throw std::runtime_error("File was truncated or unreadable while indexing: " + name);
+            if (n != wanted) throw std::runtime_error("File was truncated or unreadable while indexing: " + utf8_path(name));
             scanned += n;
             size_t length = carry + n, cut = length;
             if (scanned < total && cut) {
@@ -544,7 +559,7 @@ public:
             if (carry) std::memmove(block.data(), block.data() + cut, carry);
             if (progress) progress(scanned, total);
         }
-        if (input.bad()) throw std::runtime_error("Read failed: " + name);
+        if (input.bad()) throw std::runtime_error("Read failed: " + utf8_path(name));
         doc.root_ = indexed(pieces);
         return doc;
     }

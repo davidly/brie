@@ -3,7 +3,6 @@
 #include <array>
 #include <cwctype>
 #include <optional>
-#include <sys/stat.h>
 
 namespace brie {
 struct Pos {
@@ -315,49 +314,29 @@ struct Buffer {
     }
     static Buffer load(const std::string& name, size_t threshold = PageStore::default_threshold, const Progress& progress = {}) {
         Buffer b(threshold); b.path = name;
-        if (std::filesystem::exists(name)) b.document = Document::load(name, b.crlf, threshold, progress);
+        if (std::filesystem::exists(file_path(name))) b.document = Document::load(file_path(name), b.crlf, threshold, progress);
         return b;
     }
     void save(const std::string& name, const Progress& progress = {}) {
-        auto target = std::filesystem::absolute(name);
+        auto target = std::filesystem::absolute(file_path(name));
         if (std::filesystem::is_symlink(target)) target = std::filesystem::canonical(target);
-        std::string pattern = target.string() + ".brie-XXXXXX";
-        std::vector<char> temp(pattern.begin(), pattern.end()); temp.push_back(0);
-        int fd = mkstemp(temp.data());
-        if (fd < 0) throw std::runtime_error("Cannot create temporary file for " + name);
-        try {
-            struct stat st{};
-            if (stat(target.c_str(), &st) == 0) {
-                if (fchmod(fd, st.st_mode & 0777) < 0) throw std::runtime_error("Cannot preserve permissions");
-            } else {
-                mode_t mask = umask(0); umask(mask);
-                if (fchmod(fd, 0666 & ~mask) < 0) throw std::runtime_error("Cannot set permissions");
-            }
-            size_t written_chars = 0;
-            document.chunks(0, document.length(), [&](const Text& text, size_t p, size_t n, size_t) {
-                if (progress) progress(written_chars, document.length());
-                written_chars += n;
-                auto raw = encode(text.substr(p, n));
-                if (crlf) {
-                    std::string expanded;
-                    for (char c : raw) { if (c == '\n') expanded += '\r'; expanded += c; }
-                    raw = std::move(expanded);
-                }
-                size_t done = 0;
-                while (done < raw.size()) {
-                    auto written = ::write(fd, raw.data() + done, raw.size() - done);
-                    if (written < 0 && errno == EINTR) continue;
-                    if (written <= 0) throw std::runtime_error("Write failed");
-                    done += static_cast<size_t>(written);
-                }
-                return true;
-            });
+        AtomicFile output(target);
+        output.preserve_permissions(target);
+        size_t written_chars = 0;
+        document.chunks(0, document.length(), [&](const Text& text, size_t p, size_t n, size_t) {
             if (progress) progress(written_chars, document.length());
-            if (fsync(fd) < 0) throw std::runtime_error("Sync failed");
-            int result = close(fd); fd = -1;
-            if (result < 0) throw std::runtime_error("Close failed");
-            if (rename(temp.data(), target.c_str()) < 0) throw std::runtime_error("Rename failed");
-        } catch (...) { if (fd >= 0) close(fd); unlink(temp.data()); throw; }
+            written_chars += n;
+            auto raw = encode(text.substr(p, n));
+            if (crlf) {
+                std::string expanded;
+                for (char c : raw) { if (c == '\n') expanded += '\r'; expanded += c; }
+                raw = std::move(expanded);
+            }
+            output.write(raw);
+            return true;
+        });
+        if (progress) progress(written_chars, document.length());
+        output.replace(target);
         path = name; saved = revision;
     }
 };

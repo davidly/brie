@@ -1,3 +1,4 @@
+#include "temp_directory.hpp"
 #include "../src/terminal.hpp"
 #include "../src/terminal_setup.hpp"
 #include <iostream>
@@ -74,7 +75,7 @@ int main(){try{
  b.mark=Mark::None;b.cursor={1,2};s=b.copy();check(s.kind==Mark::Line&&s.text==U"world\n","unmarked line copy");b.cut(s);check(b.line(1).empty(),"line cut");b.paste(s);check(b.line(1)==U"world","line paste");
  b.mark=Mark::None;b.cursor={0,0};check(b.search(U"world"),"search");check(b.cursor.row==1,"search location");check(b.search(U"hello",true),"reverse search");check(b.replace_all(U"o",U"OO")==2,"replace count");
  Buffer unicode;unicode.insert(decode("café 日本\n"));check(encode(unicode.text())=="café 日本\n","unicode roundtrip");unicode.cursor={0,4};unicode.erase(true);check(unicode.line(0)==U"caf 日本","unicode erase");
- char dir[]="/tmp/brie-test-XXXXXX";check(mkdtemp(dir)!=nullptr,"temporary dir");auto file=std::string(dir)+"/test.txt";unicode.crlf=true;unicode.save(file);check(!unicode.dirty(),"save revision");auto loaded=Buffer::load(file);check(loaded.text()==unicode.text()&&loaded.crlf,"CRLF roundtrip");unicode.insert(U"x");check(unicode.dirty(),"modified");unicode.undo();check(!unicode.dirty(),"undo to saved");unicode.undo(true);check(unicode.dirty(),"redo from saved");std::filesystem::remove_all(dir);
+ auto dir=test_directory();auto file=utf8_path(dir/"test.txt");unicode.crlf=true;unicode.save(file);check(!unicode.dirty(),"save revision");auto loaded=Buffer::load(file);check(loaded.text()==unicode.text()&&loaded.crlf,"CRLF roundtrip");unicode.insert(U"x");check(unicode.dirty(),"modified");unicode.undo();check(!unicode.dirty(),"undo to saved");unicode.undo(true);check(unicode.dirty(),"redo from saved");std::filesystem::remove_all(dir);
  check(sequence("1;3A").key==Up&&sequence("1;3A").alt,"modified arrow");check(sequence("109;3u").ch==U'm'&&sequence("109;3u").alt,"kitty alt");check(sequence("57350;5u").key==Left&&sequence("57350;5u").ctrl,"kitty functional");check(sequence("17~").key==F6,"function key");check(sequence("200~").key==Paste,"bracketed paste");
  check(sequence("k").key==KeypadCopy&&sequence("m").key==KeypadCut&&sequence("j").key==KeypadUndo,"application keypad operators");
  check(sequence("57413u").key==KeypadCopy&&sequence("57411u").key==KeypadUndo,"kitty keypad operators");

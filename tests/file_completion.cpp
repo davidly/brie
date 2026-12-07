@@ -1,20 +1,17 @@
 #include "../src/file_completion.hpp"
 #include <fstream>
 #include <iostream>
-#include <unistd.h>
+#include "temp_directory.hpp"
 using namespace brie;
 void check(bool ok, const char* message) { if (!ok) throw std::runtime_error(message); }
 struct Fixture {
     std::filesystem::path old = std::filesystem::current_path(), root;
     Fixture() {
-        char path[] = "/tmp/brie-completion-XXXXXX";
-        auto result = mkdtemp(path);
-        if (!result) throw std::runtime_error("Cannot create completion fixture");
-        root = result;
+        root = test_directory();
         std::filesystem::create_directory(root / "alpine");
         std::filesystem::create_directory(root / "nested folder");
         for (const auto& name : {"alpha.txt", "alps.cpp", "beta.txt", ".hidden", "space name.txt", "日本.txt"})
-            std::ofstream(root / name) << name;
+            std::ofstream(root / file_path(name)) << name;
         std::ofstream(root / "nested folder" / "inside.txt") << "nested";
         std::filesystem::current_path(root);
     }
@@ -39,8 +36,13 @@ int main() {
         files.update("alpha.txt");check(files.entries.size() == 1 && files.entries[0].path == "alpha.txt", "exact file");
         files.update("nested folder/in");
         check(files.entries.size() == 1 && files.entries[0].path == "nested folder/inside.txt", "directory prefix with spaces");
-        files.update((fixture.root / "al").string());
-        check(files.entries.size() == 3 && std::filesystem::path(files.entries[1].path).is_absolute(), "absolute prefix completion");
+        files.update(utf8_path(fixture.root / "al"));
+        check(files.entries.size() == 3 && file_path(files.entries[1].path).is_absolute(), "absolute prefix completion");
+#ifdef _WIN32
+        files.update("nested folder\\IN");
+        check(files.entries.size() == 1 && files.entries[0].path == "nested folder\\inside.txt",
+              "Windows separators and case-insensitive matching");
+#endif
         files.update("./sp");check(files.entries.size() == 1 && files.entries[0].path == "./space name.txt", "preserve ./ and spaces");
         files.update("日");check(files.entries.size() == 1 && files.entries[0].name == "日本.txt", "UTF-8 prefix");
         files.update("new-file");check(files.entries.empty() && files.error.empty(), "no match is not a directory error");

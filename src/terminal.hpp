@@ -5,9 +5,11 @@
 #include <iostream>
 #include <deque>
 #include <sstream>
+#ifndef _WIN32
 #include <poll.h>
 #include <sys/ioctl.h>
 #include <termios.h>
+#endif
 
 namespace brie {
 enum Key { None=0, Character=256, Escape, Enter, Backspace, Tab, Up, Down, Left, Right, Home, End, Insert, Delete, PageUp, PageDown, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12, KeypadCopy, KeypadCut, KeypadUndo, Paste, Eof };
@@ -34,6 +36,10 @@ inline Event sequence(std::string s) {
  case '~':switch(code){case 1:case 7:e.key=Home;break;case 2:e.key=Insert;break;case 3:e.key=Delete;break;case 4:case 8:e.key=End;break;case 5:e.key=PageUp;break;case 6:e.key=PageDown;break;case 11:e.key=F1;break;case 12:e.key=F2;break;case 13:e.key=F3;break;case 14:e.key=F4;break;case 15:e.key=F5;break;case 17:e.key=F6;break;case 18:e.key=F7;break;case 19:e.key=F8;break;case 20:e.key=F9;break;case 21:e.key=F10;break;case 23:e.key=F11;break;case 24:e.key=F12;break;case 200:e.key=Paste;break;}break; }
  return e;
 }
+#ifdef _WIN32
+} // namespace brie
+#include "windows_terminal.hpp"
+#else
 inline volatile sig_atomic_t stopping=0;
 inline void stop_handler(int) { stopping=1; }
 class Terminal {
@@ -44,6 +50,7 @@ class Terminal {
  ~Terminal(){ suspend(); }
  void resume() { auto raw=original; raw.c_iflag&=~(BRKINT|ICRNL|INPCK|ISTRIP|IXON); raw.c_oflag&=~OPOST; raw.c_cflag|=CS8; raw.c_lflag&=~(ECHO|ICANON|IEXTEN|ISIG); raw.c_cc[VMIN]=0;raw.c_cc[VTIME]=1; if(tcsetattr(0,TCSAFLUSH,&raw)<0)throw std::runtime_error("Cannot enable raw mode"); active=true; std::cout<<"\033[?1049h\033[?7l\033[?2004h\033=\033[>1u\033[?25l"<<std::flush; }
  void suspend() { if(active) { std::cout<<"\033[0m\033[?25h\033[<u\033>\033[?2004l\033[?7h\033[?1049l"<<std::flush; tcsetattr(0,TCSAFLUSH,&original);active=false; } }
+ void paint(const std::string& output) { if(!output.empty())std::cout<<output<<std::flush; }
  std::pair<int,int> size() { winsize w{}; ioctl(1,TIOCGWINSZ,&w);return {w.ws_col? w.ws_col:80,w.ws_row?w.ws_row:24}; }
  int byte(int timeout=100) { pollfd p{0,POLLIN,0}; int r=poll(&p,1,timeout); if(r<=0)return -1; unsigned char c; auto n=read(0,&c,1); if(n==1)return c; if(n==0)return -2;return -1; }
  Event read_key(bool option) {
@@ -69,3 +76,4 @@ class Terminal {
  return e; }
 };
 }
+#endif

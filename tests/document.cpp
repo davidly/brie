@@ -2,19 +2,19 @@
 #include <iostream>
 #include <chrono>
 #include <random>
+#include "temp_directory.hpp"
+#ifdef _WIN32
+#include <psapi.h>
+#else
 #include <sys/resource.h>
+#endif
 using namespace brie;
 void check(bool condition, const std::string& message) {
     if (!condition) throw std::runtime_error(message);
 }
 struct TemporaryDirectory {
     std::string path;
-    TemporaryDirectory() {
-        char name[] = "/tmp/brie-storage-XXXXXX";
-        auto made = mkdtemp(name);
-        if (!made) throw std::runtime_error("Cannot create test directory");
-        path = made;
-    }
+    TemporaryDirectory() : path(utf8_path(test_directory())) {}
     ~TemporaryDirectory() { std::filesystem::remove_all(path); }
 };
 void compare(const Document& doc, const Text& expected) {
@@ -80,9 +80,12 @@ void boundaries() {
     buffer.save(name);
     auto roundtrip = Buffer::load(name, 0);
     check(roundtrip.text() == buffer.text(), "streamed CRLF save");
+#ifndef _WIN32
     std::filesystem::permissions(name, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write);
+#endif
+    auto permissions = std::filesystem::status(name).permissions();
     buffer.insert(U"!"); buffer.save(name);
-    check((std::filesystem::status(name).permissions() & std::filesystem::perms::owner_exec) == std::filesystem::perms::none, "save permissions");
+    check(std::filesystem::status(name).permissions() == permissions, "save permissions");
     // Snapshot storage remains valid if the source is truncated or overwritten.
     { std::ofstream f(name); f << "changed externally"; }
     check(buffer.line_count() == 3 && buffer.line(0, 65535, 1) == U"🌍", "source snapshot isolation");
@@ -264,11 +267,17 @@ void gigabyte() {
       f.seekg(-32, std::ios::end); std::string tail((std::istreambuf_iterator<char>(f)), {}); check(tail.find("edited UNIQUE-END-MARKER\n") != std::string::npos, "saved tail insertion"); }
     check(buffer.undo() && buffer.dirty(), "undo remains available after gigabyte save");
     check(buffer.document.cache_bytes() <= PageStore::cache_limit, "gigabyte cache bound");
+#ifdef _WIN32
+    PROCESS_MEMORY_COUNTERS usage{};
+    check(GetProcessMemoryInfo(GetCurrentProcess(), &usage, sizeof(usage)) != 0, "memory counter");
+    auto peak = usage.PeakWorkingSetSize;
+#else
     struct rusage usage{}; getrusage(RUSAGE_SELF, &usage);
 #ifdef __APPLE__
     auto peak = static_cast<size_t>(usage.ru_maxrss);
 #else
     auto peak = static_cast<size_t>(usage.ru_maxrss) * 1024;
+#endif
 #endif
     std::cout << "Gigabyte fixture: " << rows * row.size() << " bytes, " << rows + 2
               << " lines; peak RSS " << peak / (1024 * 1024) << " MiB\n";

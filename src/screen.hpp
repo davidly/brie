@@ -21,8 +21,21 @@ inline const char* ansi(CellStyle style) {
 }
 inline int cell_width(char32_t ch, int x = 0) {
     if (ch == U'\t') return 8 - x % 8;
+#ifdef _WIN32
+    if (ch <= 0xffff) {
+        auto unit = static_cast<wchar_t>(ch);
+        WORD type = 0;
+        if (GetStringTypeW(CT_CTYPE3, &unit, 1, &type)) {
+            if (type & (C3_NONSPACING | C3_VOWELMARK)) return 0;
+            if (type & (C3_FULLWIDTH | C3_IDEOGRAPH)) return 2;
+        }
+    }
+    if ((ch >= 0x1f300 && ch <= 0x1faff) || (ch >= 0x20000 && ch <= 0x3fffd)) return 2;
+    return 1;
+#else
     int width = wcwidth(static_cast<wchar_t>(ch));
     return width < 0 ? 1 : width;
+#endif
 }
 struct Cell {
     std::string glyph = " ";

@@ -21,7 +21,22 @@ b path/to/source.cpp
 arguments are passed to CMake configuration, for example
 `./m.sh -DBRIE_COPY_TO_BIN=OFF`.
 
-Every normal build (including `make`) creates `~/bin` if necessary and copies the
+On 64-bit Windows, install Visual Studio with **Desktop development with C++**
+and make CMake available on PATH. From Command Prompt or PowerShell, build and
+launch Brie with:
+
+```bat
+cd C:\github\brie
+m.bat
+build-windows\Release\brie.exe path\to\source.cpp
+```
+
+Use Windows Terminal or the Windows console on Windows 10 or 11. Brie reads
+native console key events, including Alt shortcuts and keypad operators. Press
+F12 for the binding reference. After a successful Release build, `m.bat` copies
+the executable to `C:\ntbin\b.exe`. Add `C:\ntbin` to PATH to launch it as `b`.
+
+On macOS and Linux, every normal build (including `make`) creates `~/bin` if necessary and copies the
 built editor there as `b`. Ensure `~/bin` is on your PATH. The build updates `b`
 even when the executable is already up to date, and overwrites an existing `b`.
 To choose another directory, configure with `-DBRIE_BIN_DIR=/your/bin`; to skip the
@@ -38,7 +53,8 @@ unsaved document edits. An unnamed or nonexistent file leaves the previous state
 intact.
 
 Session state lives in `~/Library/Application Support/brie/session.state` on macOS
-and `$XDG_STATE_HOME/brie/session.state` on Linux, defaulting to
+and `%LOCALAPPDATA%\brie\session.state` on Windows. Linux uses
+`$XDG_STATE_HOME/brie/session.state`, defaulting to
 `~/.local/state/brie/session.state` when the variable is unset, empty, or relative.
 State writes are atomic and failures do not prevent editing.
 
@@ -52,9 +68,8 @@ cmake --install build --prefix "$HOME/.local"
 
 Add `~/.local/bin` to your PATH to run `brie` anywhere.
 
-Developed and tested on macOS and Ubuntu 26.04 ARM64 (GCC 15.2). The terminal
-implementation uses POSIX APIs shared by both systems. Windows needs a replacement
-terminal/file platform layer.
+Brie uses POSIX terminal APIs on macOS and Linux, and native console input with
+virtual-terminal rendering on Windows.
 
 ## Mac and terminal setup
 
@@ -144,7 +159,8 @@ a mark. Alt+X and Ctrl+Q prompt about each modified buffer before exiting.
 | Help | F12 | Fn+F12 on some Mac keyboards |
 | Open shell; `exit` returns to Brie | Alt+Z | |
 
-Keypad operators are distinguished when the terminal sends application-keypad
+On Windows, Brie distinguishes keypad operators directly. On macOS and Linux,
+they are distinguished when the terminal sends application-keypad
 or enhanced-keyboard sequences. If it sends plain `+`, `-`, or `*`, Brie inserts
 those characters; use Ctrl+C/X or Alt+U instead.
 
