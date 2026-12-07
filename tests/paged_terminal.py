@@ -50,7 +50,7 @@ with tempfile.TemporaryDirectory() as folder:
         output(master)
         os.write(master, b'TAIL')
         output(master)
-        os.write(master, b'\x13')
+        os.write(master, b'\x1bw')
         output(master, b'Wrote ', 5)
         with open(log, 'rb') as f:
             f.seek(length)
@@ -71,7 +71,7 @@ with tempfile.TemporaryDirectory() as folder:
         output(master, b'Buffer number', 2)
         os.write(master, b'2\r')
         output(master)
-        os.write(master, b'\x16\x13')
+        os.write(master, b'\x16\x1bw')
         output(master, b'Wrote ', 3)
         with open(dest, 'rb') as f:
             assert f.read() == b'END\n'

@@ -70,9 +70,9 @@ with tempfile.TemporaryDirectory() as folder:
         send(master, screen, b'\x1b[1;3Q')
         assert 'two.txt' not in screen.text and 'three.txt' in screen.text
         assert (screen.row, screen.col) == (1, 3), 'renumbering must preserve the active view'
-        send(master, screen, b'\x13\x1b-\x1b-') # save four, switch to closed buffer two
+        send(master, screen, b'\x1bw\x1b-\x1b-') # save four, switch to closed buffer two
         assert 'XBUF TWO' in screen.text and 'MARK-A' in screen.text, 'closing pane preserves dirty buffer and mark'
-        send(master, screen, b'\x03\x1bu\x13') # scrap still usable, undo survives closing
+        send(master, screen, b'\x03\x1bu\x1bw') # scrap still usable, undo survives closing
         assert 'XBUF TWO' not in screen.text and 'BUF TWO' in screen.text
         send(master, screen, b'\x1bOR\x1b[B\x1bn') # create lower-left pane, then focus upper one
         send(master, screen, b'\x1bOP\x1b[A\x1bOS\x1b[B') # F4 Down closes lower neighbor

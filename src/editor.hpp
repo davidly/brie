@@ -3,6 +3,7 @@
 #include <array>
 #include <cwctype>
 #include <optional>
+#include <regex>
 
 namespace brie {
 struct Pos {
@@ -17,6 +18,8 @@ struct Scrap { Text text; Mark kind = Mark::None; };
 // at the left end of a reverse mark does not leave the new characters unmarked
 // when the cursor advances. Navigation resumes the usual anchor/cursor geometry.
 struct TypingMark { Pos start, cursor, anchor; Mark kind; };
+
+struct SearchOptions { bool case_sensitive = true, regex = false; };
 
 struct Buffer {
     Document document;
@@ -288,19 +291,75 @@ struct Buffer {
         }
         cursor = position(o);
     }
-    bool search(const Text& needle, bool reverse = false, const Progress& progress = {}) {
-        if (needle.empty()) return false;
-        auto o = offset(cursor), length = document.length();
-        std::optional<size_t> result;
-        auto found = [&](size_t p) { result = p; return false; };
-        if (reverse) {
-            document.matches(needle, 0, o, true, found, progress);
-            if (!result) document.matches(needle, o, length, true, found, progress);
-        } else {
-            auto next = std::min(o + 1, length);
-            document.matches(needle, next, length, false, found, progress);
-            if (!result) document.matches(needle, 0, next, false, found, progress);
+    static std::wstring regex_text(const Text& text, std::vector<size_t>* low_surrogates = nullptr) {
+        std::wstring wide;
+        wide.reserve(text.size());
+        for (auto ch : text) {
+            if (sizeof(wchar_t) == 2 && ch > 0xffff) {
+                ch -= 0x10000;
+                wide.push_back(static_cast<wchar_t>(0xd800 + (ch >> 10)));
+                if (low_surrogates) low_surrogates->push_back(wide.size());
+                wide.push_back(static_cast<wchar_t>(0xdc00 + (ch & 0x3ff)));
+            } else wide.push_back(static_cast<wchar_t>(ch));
         }
+        return wide;
+    }
+
+    std::optional<size_t> find_search(const Text& needle, size_t origin, bool reverse,
+                                      bool include_current, const SearchOptions& options,
+                                      const Progress& progress = {}) const {
+        if (needle.empty()) return {};
+        auto length = document.length();
+        std::optional<std::wregex> regex;
+        if (options.regex) {
+            auto flags = std::regex_constants::ECMAScript;
+            if (!options.case_sensitive) flags |= std::regex_constants::icase;
+            regex.emplace(regex_text(needle), flags);
+        }
+        auto scan = [&](size_t lo, size_t hi) -> std::optional<size_t> {
+            if (lo >= hi) return {};
+            std::optional<size_t> result;
+            if (!regex) {
+                document.matches(needle, lo, hi, reverse,
+                    [&](size_t pos) { result = pos; return false; }, progress, options.case_sensitive);
+                return result;
+            }
+            auto first = document.row_at(lo), last = document.row_at(std::min(hi - 1, length));
+            for (size_t row = reverse ? last : first;; reverse ? --row : ++row) {
+                if (progress) progress(reverse ? last - row : row - first, last - first + 1);
+                auto start = document.line_start(row);
+                std::vector<size_t> low_surrogates;
+                auto text = regex_text(document.read(start, document.line_length(row)), &low_surrogates);
+                for (std::wsregex_iterator i(text.begin(), text.end(), *regex), end; i != end; ++i) {
+                    auto pos = static_cast<size_t>(i->position());
+                    auto finish = pos + static_cast<size_t>(i->length());
+                    auto low = std::lower_bound(low_surrogates.begin(), low_surrogates.end(), pos);
+                    if ((low != low_surrogates.end() && *low == pos) ||
+                        std::binary_search(low_surrogates.begin(), low_surrogates.end(), finish))
+                        continue;
+                    auto offset = start + pos - static_cast<size_t>(low - low_surrogates.begin());
+                    if (offset >= hi) break;
+                    if (offset < lo) continue;
+                    if (!reverse) return offset;
+                    result = offset;
+                }
+                if (result || row == (reverse ? first : last)) return result;
+            }
+        };
+        auto limit = length + (regex ? 1 : 0); // Regex anchors can match at EOF.
+        if (reverse) {
+            auto boundary = std::min(origin + (include_current ? 1 : 0), limit);
+            auto match = scan(0, boundary);
+            return match ? match : scan(boundary, limit);
+        }
+        auto boundary = std::min(origin + (include_current ? 0 : 1), limit);
+        auto match = scan(boundary, limit);
+        return match ? match : scan(0, boundary);
+    }
+
+    bool search(const Text& needle, bool reverse = false, const Progress& progress = {},
+                const SearchOptions& options = {}, bool include_current = false) {
+        auto result = find_search(needle, offset(cursor), reverse, include_current, options, progress);
         if (!result) return false;
         cursor = position(*result); clear_mark();
         return true;

@@ -101,7 +101,7 @@ with tempfile.TemporaryDirectory() as folder:
         # No-match completion still permits creating a new buffer by name.
         send(master, b'\x1benew.txt\t')
         assert 'No matching files' in screen.text
-        send(master, b'\rHELLO\x13')
+        send(master, b'\rHELLO\x1bw')
         assert (root / 'new.txt').read_text() == 'HELLO'
         # Missing directory is recoverable without leaving the current buffer.
         send(master, b'\x1beabsent/in\t')

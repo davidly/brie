@@ -125,7 +125,7 @@ a mark. Alt+X and Ctrl+Q prompt about each modified buffer before exiting.
 | Action | Brief key | Laptop alternative |
 | --- | --- | --- |
 | Open file | Alt+E | |
-| Save | Alt+W | Ctrl+S |
+| Save | Alt+W | |
 | Save as | Alt+O | |
 | Exit | Alt+X | Ctrl+Q |
 | Buffer list | Alt+B | |
@@ -147,9 +147,12 @@ a mark. Alt+X and Ctrl+Q prompt about each modified buffer before exiting.
 | Go to line | Alt+G | |
 | Set bookmark 0–9 | Alt+0 through Alt+9 | |
 | Jump to bookmark | Alt+J, then number and Enter | |
-| Search forward | Alt+S | |
-| Repeat search forward | F5 | |
-| Repeat search backward | Alt+F5 | |
+| Search forward | Alt+S or F5 | |
+| Search next | Shift+F5 | |
+| Search backward | Alt+F5 or Ctrl+Shift+F5 | |
+| Toggle search case sensitivity | Ctrl+F5 | |
+| Toggle regular expression search | Ctrl+F6 | |
+| Incremental search forward | Ctrl+S | |
 | Replace all literal occurrences, with confirmation | F6 | |
 | Use word at cursor as replacement search text | Alt+T | |
 | Split pane in chosen direction | F3, then Arrow | |
@@ -189,9 +192,15 @@ cut removes it. Copy/cut without a mark uses the whole line. Line scraps paste a
 the beginning of the current line. Column scraps paste as a rectangle and pad
 short destination lines with spaces. The scrap is internal and shared by buffers.
 
-Search is literal, case sensitive, wraps around the file, and starts after the
-cursor (before it when searching backward). Replacement is explicitly **replace
-all**, not an interactive per-occurrence query; replacement text is literal too.
+Search starts in literal, case-sensitive mode and wraps around the file. A new
+forward search includes the cursor position. Search next starts after the cursor;
+backward search starts before it. Ctrl+S moves to a match as you type. Enter
+keeps the result, and Esc returns to the original cursor and view. Regex search
+uses ECMAScript syntax and matches within one line at a time. On Windows the
+regex engine operates on UTF-16 code units; literal search uses Unicode
+characters on all platforms.
+
+F6 and Alt+T still replace all literal, case-sensitive occurrences.
 Alt+T seeds that operation with the current word, and can match inside longer
 words. Prompts accept text, Backspace, Enter and Esc; Backspace edits their default
 value. Bookmarks belong to each buffer and retain their coordinates after edits.

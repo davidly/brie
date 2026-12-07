@@ -75,7 +75,7 @@ with tempfile.TemporaryDirectory() as folder:
         assert screen.text.count('one.txt') >= 2, 'cycle only the focused pane'
         send(master, screen, b'\x1bOS\x1b[A\x1bu')  # F4+Up closes other pane; undo X
         assert 'XFIRST BUFFER' not in screen.text and 'FIRST BUFFER' in screen.text
-        send(master, screen, b'\x13\x1bn\x13\x1bx')
+        send(master, screen, b'\x1bw\x1bn\x1bw\x1bx')
         p.wait(timeout=3)
         assert p.returncode == 0 and termios.tcgetattr(slave) == before
         assert paths[0].read_text() == 'FIRST BUFFER\n'

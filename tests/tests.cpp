@@ -75,6 +75,11 @@ int main(){try{
  b.mark=Mark::None;b.cursor={1,2};s=b.copy();check(s.kind==Mark::Line&&s.text==U"world\n","unmarked line copy");b.cut(s);check(b.line(1).empty(),"line cut");b.paste(s);check(b.line(1)==U"world","line paste");
  b.mark=Mark::None;b.cursor={0,0};check(b.search(U"world"),"search");check(b.cursor.row==1,"search location");check(b.search(U"hello",true),"reverse search");check(b.replace_all(U"o",U"OO")==2,"replace count");
  Buffer unicode;unicode.insert(decode("café 日本\n"));check(encode(unicode.text())=="café 日本\n","unicode roundtrip");unicode.cursor={0,4};unicode.erase(true);check(unicode.line(0)==U"caf 日本","unicode erase");
+ Buffer searching(0);searching.assign(U"alpha\nALPHA\n"+Text(320,U'x')+U" needle42\n");
+ check(searching.search(U"alpha",false,{}, {}, true)&&searching.cursor==Pos{0,0},"search includes cursor");
+ check(searching.search(U"alpha",false,{}, {false,false})&&searching.cursor==Pos{1,0},"case-insensitive next");
+ check(searching.search(U"needle[0-9]+",false,{}, {true,true})&&searching.cursor==Pos{2,321},"regex past visible line slice");
+ check(searching.search(U"^alpha",true,{}, {false,true})&&searching.cursor==Pos{1,0},"backward regex");
  auto dir=test_directory();auto file=utf8_path(dir/"test.txt");unicode.crlf=true;unicode.save(file);check(!unicode.dirty(),"save revision");auto loaded=Buffer::load(file);check(loaded.text()==unicode.text()&&loaded.crlf,"CRLF roundtrip");unicode.insert(U"x");check(unicode.dirty(),"modified");unicode.undo();check(!unicode.dirty(),"undo to saved");unicode.undo(true);check(unicode.dirty(),"redo from saved");std::filesystem::remove_all(dir);
  check(sequence("1;3A").key==Up&&sequence("1;3A").alt,"modified arrow");check(sequence("109;3u").ch==U'm'&&sequence("109;3u").alt,"kitty alt");check(sequence("57350;5u").key==Left&&sequence("57350;5u").ctrl,"kitty functional");check(sequence("17~").key==F6,"function key");check(sequence("200~").key==Paste,"bracketed paste");
  check(sequence("k").key==KeypadCopy&&sequence("m").key==KeypadCut&&sequence("j").key==KeypadUndo,"application keypad operators");

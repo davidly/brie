@@ -109,7 +109,7 @@ with tempfile.TemporaryDirectory() as folder:
         assert 'five.txt' not in screen.text, 'failed split must leave layout unchanged'
         send(master, screen, b'\x1bORq') # unrelated key cancels prefix and types normally
         assert 'qCONTENTS 2' in screen.text
-        send(master, screen, b'\x13\x1bx')
+        send(master, screen, b'\x1bw\x1bx')
         p.wait(timeout=3)
         assert p.returncode == 0 and termios.tcgetattr(slave) == original
         assert files[1].read_text().startswith('qCONTENTS 2\n')

@@ -44,7 +44,7 @@ with tempfile.TemporaryDirectory() as folder:
         drain(master)
         os.write(master, b'2\r')
         drain(master)
-        os.write(master, b'\x16\x13')
+        os.write(master, b'\x16\x1bw')
         drain(master)
         with open(dest) as f:
             assert f.read() == 'abcx', 'copy after typing must include existing and inserted text'
@@ -56,7 +56,7 @@ with tempfile.TemporaryDirectory() as folder:
         drain(master)
         assert 'abqcxdef' in screen.text
         assert screen.cells[1][3] == ('q', (0, 30, 46)), 'reverse mark must include typed character'
-        os.write(master, b'\x13')
+        os.write(master, b'\x1bw')
         drain(master)
         with open(src) as f:
             assert f.read() == 'abqcxdef\n123456\n'

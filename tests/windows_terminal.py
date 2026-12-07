@@ -74,9 +74,9 @@ with tempfile.TemporaryDirectory() as folder:
         # Enhanced Ctrl+H remains unbound, and legacy Ctrl+H remains Backspace.
         send(master, screen, b'\x08')
         assert 'XFILE 2' not in screen.text and 'FILE 2' in screen.text
-        send(master, screen, b'\x13\x1b[1;3Q') # save second, unzoom
-        send(master, screen, b'\x1bOP\x1b[A\x13') # save first
-        send(master, screen, b'\x1bOP\x1b[D\x13\x1bx') # previous wraps to third, save and quit
+        send(master, screen, b'\x1bw\x1b[1;3Q') # save second, unzoom
+        send(master, screen, b'\x1bOP\x1b[A\x1bw') # save first
+        send(master, screen, b'\x1bOP\x1b[D\x1bw\x1bx') # previous wraps to third, save and quit
         p.wait(timeout=3)
         assert p.returncode == 0
         assert files[0].read_text().startswith('ZFILE 1\n')

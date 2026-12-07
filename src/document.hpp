@@ -5,6 +5,8 @@
 #include <cstdio>
 #include <cstdint>
 #include <cstring>
+#include <cwctype>
+#include <limits>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -444,10 +446,16 @@ public:
     // KMP carries match state across pages and pieces. Memory is O(pattern), not
     // file size. Reverse traversal searches from the cursor toward the start.
     bool matches(const Text& pattern, size_t lo, size_t hi, bool reverse,
-                 const std::function<bool(size_t)>& found, const Progress& progress = {}) const {
+                 const std::function<bool(size_t)>& found, const Progress& progress = {},
+                 bool case_sensitive = true) const {
         hi = std::min(hi, length());
         if (pattern.empty() || lo >= hi || pattern.size() > length()) return true;
+        auto fold = [case_sensitive](char32_t ch) {
+            if (case_sensitive || ch > std::numeric_limits<wint_t>::max()) return ch;
+            return static_cast<char32_t>(std::towlower(static_cast<wint_t>(ch)));
+        };
         Text needle = pattern;
+        if (!case_sensitive) std::transform(needle.begin(), needle.end(), needle.begin(), fold);
         if (reverse) std::reverse(needle.begin(), needle.end());
         std::vector<size_t> failure(needle.size());
         for (size_t i = 1, j = 0; i < needle.size(); ++i) {
@@ -463,7 +471,7 @@ public:
             scanned += count;
             for (size_t i = 0; i < count; ++i) {
                 size_t local = reverse ? count - i - 1 : i;
-                char32_t c = text[start + local];
+                char32_t c = fold(text[start + local]);
                 while (matched && c != needle[matched]) matched = failure[matched - 1];
                 if (c == needle[matched]) ++matched;
                 if (matched == needle.size()) {

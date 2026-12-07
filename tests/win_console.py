@@ -107,3 +107,26 @@ with tempfile.TemporaryDirectory(prefix="brie-console-") as temp:
         stroke(ord("X"), modifiers=alt),
     ])
     assert source.read_bytes() == "hello\r\n🌍!\r\n🌍!\r\n".encode()
+
+
+    def text(value):
+        return [stroke(0xE7, ord(ch)) for ch in value]
+
+    search = root / "search.txt"
+    search.write_bytes(b"one\nTwo\nthree42\none\n")
+    ctrl, shift = 8, 16
+    enter = stroke(0x0D, 13)
+    console_edit(sys.argv[1], ["--paged", str(search)], env, [
+        stroke(0x74), *text("one"), enter, *text("!"),             # F5
+        stroke(0x74, modifiers=shift), *text("?"),                 # Shift+F5
+        stroke(0x74, modifiers=alt), enter, *text("%"),            # Alt+F5
+        stroke(0x74, modifiers=ctrl | shift), enter, *text("&"),   # Ctrl+Shift+F5
+        stroke(0x74, modifiers=ctrl),                             # Ctrl+F5
+        stroke(ord("S"), modifiers=ctrl), *text("two"), enter, *text("#"),
+        stroke(ord("S"), modifiers=ctrl), *text("one"), stroke(0x1B), *text("+"),
+        stroke(0x75, modifiers=ctrl),                             # Ctrl+F6
+        stroke(0x74), *[stroke(0x08, 8) for _ in range(3)],
+        *text("three[0-9]+"), enter, *text("*"),
+        stroke(ord("W"), modifiers=alt), stroke(ord("X"), modifiers=alt),
+    ])
+    assert search.read_bytes() == b"!%one\n#+Two\n*three42\n?&one\n"

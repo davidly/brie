@@ -54,7 +54,7 @@ with tempfile.TemporaryDirectory() as folder:
         read(master, b'Buffer number', 2)
         os.write(master, b'2\r')
         read(master)
-        os.write(master, b'\x16\x13')
+        os.write(master, b'\x16\x1bw')
         read(master, b'Wrote ', 3)
         with open(dst, 'rb') as f:
             assert f.read() == b'    \n2345\n    '

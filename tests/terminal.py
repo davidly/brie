@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory() as folder:
         assert 'BRIE' in screen.text, output
         os.write(master, b'\x1b[200~int main() {\r\n    return 0;\r\n}\r\n\x1b[201~')
         drain(master)
-        os.write(master, b'\x13') # Ctrl+S
+        os.write(master, b'\x1bw') # Alt+W
         drain(master)
         with open(file, 'rb') as f:
             assert f.read() == b'int main() {\n    return 0;\n}\n'

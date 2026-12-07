@@ -43,6 +43,7 @@ class App {
  int width=80,height=24,repeat=0,last=None;
  Scrap scrap;
  Text needle;
+ SearchOptions search_options;
  std::string message;
  Buffer& b(){return buffers[views[active].buffer];}
  PaneRect pane(size_t index) const {
@@ -212,12 +213,14 @@ class App {
     }
     present(std::move(frame), cursor_y, cursor_x);
  }
- std::optional<std::string> prompt(const std::string& label, const std::string& initial = "", bool file_names = false) {
+ std::optional<std::string> prompt(const std::string& label, const std::string& initial = "", bool file_names = false,
+                                   const std::function<std::string(const Text&)>& preview = {}) {
     Text input = decode(initial);
     FileCompletion completion;
     bool listing = false;
+    std::string feedback;
     while (!stopping) {
-        draw(label + encode(input), listing ? &completion : nullptr);
+        draw(label + encode(input) + feedback, listing ? &completion : nullptr);
         auto e = term.read_key(option);
         if (e.key == Eof) { stopping = 1; return {}; }
         if (e.key == brie::Escape) {
@@ -254,6 +257,7 @@ class App {
             for (auto c : e.paste) if (c >= 32) { input += c; changed = true; }
         }
         if (changed && listing) completion.update(encode(input));
+        if (changed && preview) feedback = preview(input);
     }
     return {};
  }
@@ -315,7 +319,7 @@ class App {
  void list() {std::string names;for(size_t i=0;i<buffers.size();++i)names+=std::to_string(i+1)+":"+(buffers[i].path.empty()?"untitled":buffers[i].path)+(buffers[i].dirty()?"*":"")+"  ";message=names;auto s=prompt("Buffer number (see below): ");if(s&&!s->empty()){size_t n=std::stoul(*s);if(n&&n<=buffers.size())views[active]={n-1};}}
  void quit() {auto original=views[active].buffer;for(size_t i=0;i<buffers.size();++i)if(buffers[i].dirty()) {auto s=prompt("Save "+(buffers[i].path.empty()?std::string("untitled"):buffers[i].path)+"? [y/n/c] ");if(!s||(*s!="y"&&*s!="n"))return;if(*s=="y") {views[active].buffer=i;if(!save())return;}}views[active].buffer=original;running=false;}
  void help() {const std::vector<std::string> lines={
- "BRIE  -  Brief bindings for the terminal", "", "Alt+E Open   Alt+W Save   Alt+O Save as   Alt+X Exit", "Open prompt: Tab lists matches; Up/Down select; Enter opens.", "Directories end in /; Enter browses; Esc closes the list first.", "Alt+B Buffers   F3, then Arrow: split   F4, then Arrow: close neighbor", "Split Left/Right: side by side; Up/Down: above/below. Alt+F2 Zoom", "F4 keeps this pane focused; no neighbor means nothing is closed.", "Alt+N Next buffer   Alt+- Previous buffer (wrap around)", "F1, then Arrow: switch pane   Alt+Arrows: switch pane", "Alt+Z Shell   F12 Help", "", "Alt+A Exclusive mark   Alt+M Inclusive mark", "Alt+L Line mark   Alt+C Column mark   Alt+H Word mark", "Column marks: arrows can move beyond line ends; blanks copy as spaces.", "Typing inserts at cursor and keeps the mark; it does not replace it.", "Esc Clear mark   Shift+Arrows Extend exclusive mark", "Ctrl+C Copy   Ctrl+X Cut   Ctrl+V / Insert Paste", "Keypad + Copy   Keypad - Cut   Keypad * Undo (application mode)", "No mark: copy/cut the whole current line", "Alt+U / Ctrl+Z Undo   Ctrl+Y Redo   Alt+I Insert/overwrite", "Alt+D Delete line   Alt+K Delete to end of line", "", "Home (Mac: Fn+Left): line start, pane top, file start", "End (Mac: Fn+Right): line end, pane bottom, file end", "Mac: Fn+Up = PageUp; Fn+Down = PageDown (Fn / Globe key)", "Ctrl+Left/Right Word   Ctrl+Home/End File start/end", "Alt+G Go to line   Alt+0..9 Set bookmark   Alt+J Jump", "Alt+S Search   F5 Repeat   Alt+F5 Reverse   F6 Replace all", "Alt+T Replace current word (all exact occurrences)", "", "Mac Terminal.app: run brie --setup-terminal, then restart Terminal.", "Or use Esc then a letter. --mac-option enables US symbol fallback.", "Mac: F1 may need Fn+F1; F12 help may need Fn+F12.", "Scrap is internal to Brie; terminal Cmd+C/V remain terminal features.", "", "Large files page automatically above 16 MiB; Esc cancels long I/O.", "Press Esc, F12 or Enter to return. Up/Down scroll help."};
+ "BRIE  -  Brief bindings for the terminal", "", "Alt+E Open   Alt+W Save   Alt+O Save as   Alt+X Exit", "Open prompt: Tab lists matches; Up/Down select; Enter opens.", "Directories end in /; Enter browses; Esc closes the list first.", "Alt+B Buffers   F3, then Arrow: split   F4, then Arrow: close neighbor", "Split Left/Right: side by side; Up/Down: above/below. Alt+F2 Zoom", "F4 keeps this pane focused; no neighbor means nothing is closed.", "Alt+N Next buffer   Alt+- Previous buffer (wrap around)", "F1, then Arrow: switch pane   Alt+Arrows: switch pane", "Alt+Z Shell   F12 Help", "", "Alt+A Exclusive mark   Alt+M Inclusive mark", "Alt+L Line mark   Alt+C Column mark   Alt+H Word mark", "Column marks: arrows can move beyond line ends; blanks copy as spaces.", "Typing inserts at cursor and keeps the mark; it does not replace it.", "Esc Clear mark   Shift+Arrows Extend exclusive mark", "Ctrl+C Copy   Ctrl+X Cut   Ctrl+V / Insert Paste", "Keypad + Copy   Keypad - Cut   Keypad * Undo (application mode)", "No mark: copy/cut the whole current line", "Alt+U / Ctrl+Z Undo   Ctrl+Y Redo   Alt+I Insert/overwrite", "Alt+D Delete line   Alt+K Delete to end of line", "", "Home (Mac: Fn+Left): line start, pane top, file start", "End (Mac: Fn+Right): line end, pane bottom, file end", "Mac: Fn+Up = PageUp; Fn+Down = PageDown (Fn / Globe key)", "Ctrl+Left/Right Word   Ctrl+Home/End File start/end", "Alt+G Go to line   Alt+0..9 Set bookmark   Alt+J Jump", "Alt+S / F5 Search   Shift+F5 Repeat   Alt+F5 / Ctrl+Shift+F5 Reverse", "Ctrl+F5 Toggle case   Ctrl+F6 Toggle regex   Ctrl+S Incremental search", "F6 Replace all (literal)", "Alt+T Replace current word (all exact occurrences)", "", "Mac Terminal.app: run brie --setup-terminal, then restart Terminal.", "Or use Esc then a letter. --mac-option enables US symbol fallback.", "Mac: F1 may need Fn+F1; F12 help may need Fn+F12.", "Scrap is internal to Brie; terminal Cmd+C/V remain terminal features.", "", "Large files page automatically above 16 MiB; Esc cancels long I/O.", "Press Esc, F12 or Enter to return. Up/Down scroll help."};
     size_t top = 0;
     while (!stopping) {
         dimensions(); Frame frame(width, height);
@@ -331,7 +335,47 @@ class App {
         if (e.key == Up && top) --top;
     }
  }
- void search(bool reverse,bool ask) {if(ask||needle.empty()) {auto s=prompt(reverse?"Search backward: ":"Search: ",encode(needle));if(!s)return;needle=decode(*s);}message=b().search(needle,reverse,operation("Searching"))?"Found: "+encode(needle):"Not found: "+encode(needle);}
+ void search(bool reverse, bool ask) {
+    if (ask || needle.empty()) {
+        auto input = prompt(reverse ? "Search backward: " : "Search: ", encode(needle));
+        if (!input || input->empty()) return;
+        needle = decode(*input);
+    }
+    auto found = b().search(needle, reverse, operation("Searching"), search_options, ask && !reverse);
+    message = (found ? "Found: " : "Not found: ") + encode(needle);
+ }
+ void incremental_search() {
+    auto cursor = b().cursor;
+    auto view = views[active];
+    auto origin = b().offset(cursor);
+    std::optional<size_t> match;
+    auto restore = [&] { b().cursor = cursor; views[active] = view; };
+    auto preview = [&](const Text& input) -> std::string {
+        match.reset();
+        restore();
+        if (input.empty()) return {};
+        try {
+            match = b().find_search(input, origin, false, true, search_options, operation("Searching"));
+        } catch (const std::regex_error&) {
+            return "  [Invalid regex]";
+        }
+        if (!match) return "  [No match]";
+        b().cursor = b().position(*match);
+        return {};
+    };
+    try {
+        auto input = prompt("Incremental search: ", "", false, preview);
+        if (!input) { restore(); return; }
+        if (!input->empty()) {
+            needle = decode(*input);
+            if (match) b().clear_mark();
+            message = (match ? "Found: " : "Not found: ") + *input;
+        }
+    } catch (...) {
+        restore();
+        throw;
+    }
+ }
  void replace(bool word) {Text target=needle;if(word){b().word_mark();if(b().mark==Mark::None){message="Place cursor on a word";return;}target=b().copy().text;}else {auto s=prompt("Replace text: ",encode(target));if(!s||s->empty())return;target=decode(*s);}auto repl=prompt("Replace with: ");if(!repl)return;if(!confirm("Replace all occurrences of "+encode(target)+"?"))return;message="Replaced "+std::to_string(b().replace_all(target,decode(*repl),operation("Replacing")))+" occurrences";needle=target;}
  void shell() {
     term.suspend();
@@ -400,11 +444,24 @@ class App {
  if(e.key==KeypadUndo){b().undo();return;}
  if(e.key==F12){help();return;}
  if(e.key==F2&&e.alt){zoom=!zoom;return;}
- if(e.key==F5){search(e.alt,false);return;}
- if(e.key==F6){replace(false);return;}
+ if(e.key==F5) {
+    if(e.alt || (e.ctrl && e.shift)) search(true, true);
+    else if(e.ctrl) {
+        search_options.case_sensitive = !search_options.case_sensitive;
+        message = search_options.case_sensitive ? "Case-sensitive search" : "Case-insensitive search";
+    } else search(false, !e.shift);
+    return;
+ }
+ if(e.key==F6) {
+    if(e.ctrl && !e.alt && !e.shift) {
+        search_options.regex = !search_options.regex;
+        message = search_options.regex ? "Regular expression search" : "Literal search";
+    } else replace(false);
+    return;
+ }
  if(e.alt&&e.key>=Up&&e.key<=Right){switch_window(e.key);return;}
  if(e.key==Character&&(e.alt||e.ctrl)) {char32_t c=e.ch;if(c>=U'A'&&c<=U'Z')c+=32;
- if(e.ctrl) {switch(c){case U'c':scrap=b().copy();b().clear_mark();message="Copied to scrap";return;case U'x':b().cut(scrap);message="Cut to scrap";return;case U'v':b().paste(scrap);return;case U'z':b().undo();return;case U'y':b().undo(true);return;case U's':save();return;case U'q':quit();return;default:return;}}
+ if(e.ctrl) {switch(c){case U'c':scrap=b().copy();b().clear_mark();message="Copied to scrap";return;case U'x':b().cut(scrap);message="Cut to scrap";return;case U'v':b().paste(scrap);return;case U'z':b().undo();return;case U'y':b().undo(true);return;case U's':incremental_search();return;case U'q':quit();return;default:return;}}
  if(c>=U'0'&&c<=U'9'){b().bookmarks[c-U'0']=b().cursor;message="Bookmark set";return;}
  switch(c){case U'a':b().toggle(Mark::Exclusive);break;case U'm':b().toggle(Mark::Inclusive);break;case U'l':b().toggle(Mark::Line);break;case U'c':b().toggle(Mark::Column);break;case U'h':b().word_mark();break;
  case U'd':b().delete_line();break;case U'k':b().delete_to_end();break;
@@ -474,7 +531,7 @@ int main(int argc, char** argv) {
                 std::cout << "Brie - a Brief-style terminal programming editor\n"
                              "Usage: brie [--mac-option] [--paged] [--page-threshold MiB] [--] [files...]\n"
                              "       brie --setup-terminal [Terminal.app profile name]\n"
-                             "F12: help. F1 then arrow: switch pane. F3 then arrow: split pane.\nF4 then arrow: close neighboring pane. Alt+X: exit. Ctrl+S: save.\n"
+                             "F12: help. F1 then arrow: switch pane. F3 then arrow: split pane.\nF4 then arrow: close neighboring pane. Alt+X: exit. Alt+W: save. Ctrl+S: incremental search.\n"
                              "--setup-terminal enables Option as Meta for the default or named\n"
                              "macOS Terminal.app profile. Restart Terminal afterward.\n";
                 return 0;
