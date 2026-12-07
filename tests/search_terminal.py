@@ -52,8 +52,11 @@ for paged in [False, True]:
             at(1)
             for keys, row in [(b'\x1b[15;2~', 3),     # xterm Shift+F5
                               (b'\x1b[57368;2u', 5), # Kitty Shift+F5
-                              (b'\x1b[31~', 1),      # legacy F17: wrap forward
-                              (b'\x1b[31~', 3)]:
+                              (b'\x1b[25~', 1),      # captured Terminal.app Shift+F5: wrap
+                              (b'\x1b[25~', 3),
+                              (b'\x1b[31~', 5),
+                              (b'\x1b[25~', 1),
+                              (b'\x1b[25~', 3)]:
                 send(keys)
                 at(row)
             # Neither Kitty key releases nor unknown function keys repeat search.

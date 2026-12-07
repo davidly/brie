@@ -84,6 +84,7 @@ int main(){try{
  check(sequence("1;3A").key==Up&&sequence("1;3A").alt,"modified arrow");check(sequence("109;3u").ch==U'm'&&sequence("109;3u").alt,"kitty alt");check(sequence("57350;5u").key==Left&&sequence("57350;5u").ctrl,"kitty functional");check(sequence("17~").key==F6,"function key");check(sequence("200~").key==Paste,"bracketed paste");
  check(sequence("15;2~").key==F5&&sequence("15;2~").shift,"xterm Shift+F5");
  check(sequence("57368;2u").key==F5&&sequence("57368;2u").shift,"kitty Shift+F5");
+ check(sequence("25~").key==F5&&sequence("25~").shift,"captured Terminal.app Shift+F5");
  check(sequence("31~").key==F5&&sequence("31~").shift,"Terminal.app legacy Shift+F5");
  check(sequence("31;5~").key==F5&&sequence("31;5~").ctrl&&sequence("31;5~").shift,"legacy Shift+F5 retains modifiers");
  check(sequence("k").key==KeypadCopy&&sequence("m").key==KeypadCut&&sequence("j").key==KeypadUndo,"application keypad operators");
