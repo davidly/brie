@@ -32,6 +32,8 @@ inline Event sequence(std::string s) {
   else if(code==57414)e.key=Enter; else if(code==57415)e.ch=U'='; else if(code==57416)e.ch=U',';
   return e;
  }
+ // Terminal.app (nsterm) and rxvt encode Shift+F5 as the legacy F17 key.
+ if(final=='~' && code==31) {e.key=F5;e.shift=true;return e;}
  switch(final) { case 'A':e.key=Up;break;case 'B':e.key=Down;break;case 'C':e.key=Right;break;case 'D':e.key=Left;break;case 'H':e.key=Home;break;case 'F':e.key=End;break;case 'P':e.key=F1;break;case 'Q':e.key=F2;break;case 'R':e.key=F3;break;case 'S':e.key=F4;break;case 'M':e.key=Enter;break;case 'p':case 'q':case 'r':case 's':case 't':case 'u':case 'v':case 'w':case 'x':case 'y':e.key=Character;e.ch=static_cast<char32_t>(U'0'+final-'p');break;case 'n':e.key=Character;e.ch=U'.';break;case 'o':e.key=Character;e.ch=U'/';break;case 'l':e.key=Character;e.ch=U',';break;case 'k':e.key=KeypadCopy;break;case 'm':e.key=KeypadCut;break;case 'j':e.key=KeypadUndo;break;
  case '~':switch(code){case 1:case 7:e.key=Home;break;case 2:e.key=Insert;break;case 3:e.key=Delete;break;case 4:case 8:e.key=End;break;case 5:e.key=PageUp;break;case 6:e.key=PageDown;break;case 11:e.key=F1;break;case 12:e.key=F2;break;case 13:e.key=F3;break;case 14:e.key=F4;break;case 15:e.key=F5;break;case 17:e.key=F6;break;case 18:e.key=F7;break;case 19:e.key=F8;break;case 20:e.key=F9;break;case 21:e.key=F10;break;case 23:e.key=F11;break;case 24:e.key=F12;break;case 200:e.key=Paste;break;}break; }
  return e;

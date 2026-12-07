@@ -82,6 +82,10 @@ int main(){try{
  check(searching.search(U"^alpha",true,{}, {false,true})&&searching.cursor==Pos{1,0},"backward regex");
  auto dir=test_directory();auto file=utf8_path(dir/"test.txt");unicode.crlf=true;unicode.save(file);check(!unicode.dirty(),"save revision");auto loaded=Buffer::load(file);check(loaded.text()==unicode.text()&&loaded.crlf,"CRLF roundtrip");unicode.insert(U"x");check(unicode.dirty(),"modified");unicode.undo();check(!unicode.dirty(),"undo to saved");unicode.undo(true);check(unicode.dirty(),"redo from saved");std::filesystem::remove_all(dir);
  check(sequence("1;3A").key==Up&&sequence("1;3A").alt,"modified arrow");check(sequence("109;3u").ch==U'm'&&sequence("109;3u").alt,"kitty alt");check(sequence("57350;5u").key==Left&&sequence("57350;5u").ctrl,"kitty functional");check(sequence("17~").key==F6,"function key");check(sequence("200~").key==Paste,"bracketed paste");
+ check(sequence("15;2~").key==F5&&sequence("15;2~").shift,"xterm Shift+F5");
+ check(sequence("57368;2u").key==F5&&sequence("57368;2u").shift,"kitty Shift+F5");
+ check(sequence("31~").key==F5&&sequence("31~").shift,"Terminal.app legacy Shift+F5");
+ check(sequence("31;5~").key==F5&&sequence("31;5~").ctrl&&sequence("31;5~").shift,"legacy Shift+F5 retains modifiers");
  check(sequence("k").key==KeypadCopy&&sequence("m").key==KeypadCut&&sequence("j").key==KeypadUndo,"application keypad operators");
  check(sequence("57413u").key==KeypadCopy&&sequence("57411u").key==KeypadUndo,"kitty keypad operators");
  check(sequence("p").ch==U'0'&&sequence("M").key==Enter,"application keypad text");
