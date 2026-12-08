@@ -172,20 +172,26 @@ those characters; use Ctrl+C/X or Alt+U instead.
 Successive Home presses go to line start, top of the visible pane, then file
 start. End goes to line end, bottom of the pane, then file end. Another command
 resets the sequence. Ctrl+Home/End goes directly to the file boundaries.
-Ctrl+Left/Right moves by word. Arrows and PageUp/PageDown move normally.
+Ctrl+Left/Right moves by word.
+
+As in Brief, the cursor can move past the end of any line. Left/Right stay on
+the current line, and Right continues into the virtual space beyond its end.
+Up/Down and PageUp/PageDown keep the cursor column even on shorter or empty
+lines. Moving through virtual space never changes the file. Typing, Tab, overwrite
+and scrap pasting there first pad the line with spaces up to the cursor. Enter
+splits the line at its end without adding trailing spaces. Backspace in virtual
+space just moves left. Delete there pads the line to the cursor and joins the
+next line at the cursor; on the last line it does nothing.
 
 Alt+A excludes the final cursor position. Alt+M includes it. Column marks include
-both endpoint columns; line marks include both endpoint lines. While a column mark
-is active, Left/Right stays on the current line and Right can move beyond its end.
-Up/Down and PageUp/PageDown preserve that column even on shorter or empty lines.
-The rectangle highlights virtual space without adding characters to the file.
+both endpoint columns; line marks include both endpoint lines. A column mark's
+rectangle highlights virtual space without adding characters to the file.
 Copy pads missing columns with spaces so the scrap retains its rectangular shape;
-cut removes only characters that actually exist. Clearing the mark returns the
-cursor to the line end if it was in virtual space. Pressing the same
+cut removes only characters that actually exist. Pressing the same
 mark key again clears it. Typing inserts at the cursor without deleting the
 marked text, keeps the mark active, and includes the inserted text in the mark.
 This also applies to Enter, Tab and terminal bracketed paste. Typing in virtual
-column space pads only the current line to reach the cursor. Alt+I overwrite mode
+space pads only the current line to reach the cursor. Alt+I overwrite mode
 still overwrites characters at the cursor without deleting the marked region.
 Ctrl+V/Insert scrap pasting still replaces a mark. Copy clears the mark;
 cut removes it. Copy/cut without a mark uses the whole line. Line scraps paste at

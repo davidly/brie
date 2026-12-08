@@ -7,25 +7,44 @@ using namespace brie;
 void check(bool condition,const char* message){if(!condition)throw std::runtime_error(message);}
 void column_virtual_space(size_t threshold) {
  Buffer b(threshold); b.insert(U"a\n123456\n\nxy"); b.cursor={0,1}; b.toggle(Mark::Column);
- for(int i=0;i<3;++i){b.horizontal(true,false);b.clamp();}
+ for(int i=0;i<3;++i){b.horizontal(true,false);b.clamp_row();}
  check(b.cursor==Pos{0,4},"column right passes EOL without wrapping");
- b.cursor.row=2;b.clamp();check(b.cursor==Pos{2,4},"column vertical motion preserves virtual column on empty row");
+ b.cursor.row=2;b.clamp_row();check(b.cursor==Pos{2,4},"column vertical motion preserves virtual column on empty row");
  check(b.selected({0,4})&&b.selected({2,2})&&!b.selected({2,5}),"virtual rectangle geometry");
  auto original=b.text();auto scrap=b.copy();
  check(scrap.kind==Mark::Column&&scrap.text==U"    \n2345\n    ","copy pads virtual rectangle with spaces");
  check(b.text()==original,"virtual navigation and copy do not add spaces to source");
  b.cut(scrap);check(b.text()==U"a\n16\n\nxy","virtual column cut deletes only existing characters");
  check(b.undo()&&b.text()==original,"undo virtual rectangle cut");
- check(b.cursor==Pos{2,0},"undo clears column mark and clamps virtual cursor");
+ check(b.mark==Mark::None&&b.cursor==Pos{2,4},"undo clears column mark and keeps virtual cursor");
  Buffer dest(threshold);dest.insert(U">\n>\n>");dest.cursor={0,1};dest.paste(scrap);
  check(dest.text()==U">    \n>2345\n>    ","paste preserves rectangle width and empty rows");
  b.cursor={0,1};b.toggle(Mark::Column);b.horizontal(true,false);b.horizontal(false,false);
  check(b.cursor==Pos{0,1},"column left returns from virtual space without changing rows");
  b.horizontal(true,false);b.delete_to_end();check(b.text()==original,"delete to end in virtual space is harmless");
- b.toggle(Mark::Column);check(b.cursor==Pos{0,1},"toggle off clamps virtual cursor");
- b.horizontal(true,false);check(b.cursor==Pos{1,0},"normal right still wraps to next row");
+ b.toggle(Mark::Column);check(b.cursor==Pos{0,2},"toggle off keeps virtual cursor");
+ b.horizontal(true,false);check(b.cursor==Pos{0,3},"unmarked right enters virtual space without wrapping");
  b.cursor={0,1};b.toggle(Mark::Column);b.horizontal(true,false);b.toggle(Mark::Exclusive);
- check(b.cursor==Pos{0,1}&&b.anchor==Pos{0,1},"switching mark modes leaves virtual space");
+ check(b.cursor==Pos{0,2}&&b.anchor==Pos{0,2},"switching mark modes keeps virtual cursor");
+}
+void unmarked_virtual_space(size_t threshold) {
+ const Text original=U"ab\n\nlonger";
+ auto make=[&]{Buffer b(threshold);b.insert(original);b.cursor={0,2};for(int i=0;i<3;++i)b.horizontal(true,false);return b;};
+ auto b=make();check(b.cursor==Pos{0,5}&&b.text()==original,"right moves past end of line without changing text");
+ b.cursor.row=1;b.clamp_row();check(b.cursor==Pos{1,5},"vertical motion keeps virtual column on empty row");
+ b.cursor={2,0};b.horizontal(false,false);check(b.cursor==Pos{2,0},"left at column zero does not wrap");
+ b=make();b.erase(true);check(b.cursor==Pos{0,4}&&b.text()==original,"backspace in virtual space only moves left");
+ b.insert(U"x");check(b.text()==U"ab  x\n\nlonger"&&b.cursor==Pos{0,5},"typing in virtual space pads with spaces");
+ check(b.undo()&&b.text()==original,"undo removes padding with typed text");
+ b=make();b.insert(U"x",true);check(b.text()==U"ab   x\n\nlonger","overwrite in virtual space pads with spaces");
+ b=make();b.insert(U"\n");check(b.text()==U"ab\n\n\nlonger"&&b.cursor==Pos{1,0},"enter in virtual space adds no trailing spaces");
+ b=make();b.paste({U"zz",Mark::Exclusive});check(b.text()==U"ab   zz\n\nlonger","scrap paste in virtual space pads with spaces");
+ b=make();b.erase(false);check(b.text()==U"ab   \nlonger"&&b.cursor==Pos{0,5},"delete in virtual space pads and joins at cursor");
+ check(b.undo()&&b.text()==original,"undo padded join");
+ b=make();b.cursor.row=2;b.cursor.col=9;b.erase(false);check(b.text()==original&&b.cursor==Pos{2,9},"delete in virtual space on last line does nothing");
+ b=make();b.horizontal(false,true);check(b.cursor==Pos{0,0}&&b.text()==original,"word left from virtual space");
+ b=make();b.toggle(Mark::Exclusive);b.toggle(Mark::Exclusive);check(b.cursor==Pos{0,5},"clearing a mark keeps virtual cursor");
+ b=make();b.clamp();check(b.cursor==Pos{0,2},"clamp still limits restored positions to the text");
 }
 void typing_under_mark(size_t threshold) {
  auto make = [&](const Text& text=U"abcdef\n123456") { Buffer b(threshold); b.insert(text); return b; };
@@ -67,6 +86,7 @@ void typing_under_mark(size_t threshold) {
 }
 int main(){try{
  column_virtual_space(PageStore::default_threshold);column_virtual_space(0);
+ unmarked_virtual_space(PageStore::default_threshold);unmarked_virtual_space(0);
  typing_under_mark(PageStore::default_threshold);typing_under_mark(0);
  Buffer b;b.insert(U"hello\nworld\n");check(b.line_count()==3,"split lines");check(b.undo(),"undo");check(b.text().empty(),"undo content");check(b.undo(true),"redo");
  b.cursor={0,1};b.toggle(Mark::Exclusive);b.cursor={0,4};check(b.copy().text==U"ell","exclusive mark");b.mark=Mark::None;b.toggle(Mark::Inclusive);b.cursor={0,1};check(b.copy().text==U"ello","inclusive reverse");

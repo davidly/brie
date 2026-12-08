@@ -41,10 +41,11 @@ struct Buffer {
         col = std::min(col, length);
         return document.read(document.line_start(row) + col, std::min(count, length - col));
     }
-    void clamp() {
-        cursor.row = std::min(cursor.row, line_count() - 1);
-        if (mark != Mark::Column) cursor.col = std::min(cursor.col, line_length(cursor.row));
-    }
+    // Like Brief, the cursor may sit in virtual space past the end of a line;
+    // only typing there adds the spaces needed to reach it.
+    void clamp_row() { cursor.row = std::min(cursor.row, line_count() - 1); }
+    // Also clamps the column, for positions restored from outside (e.g. sessions).
+    void clamp() { clamp_row(); cursor.col = std::min(cursor.col, line_length(cursor.row)); }
     // Convenience for small callers/tests. Interactive commands never call this.
     Text text() const { return document.read(0, document.length()); }
     void assign(const Text& t) { document.replace(0, document.length(), t); clamp(); }
@@ -126,11 +127,11 @@ struct Buffer {
         if (mark == Mark::Line) return p.row >= lo.row && p.row <= hi.row;
         return !(p < lo) && (p < hi || (mark == Mark::Inclusive && p == hi));
     }
-    void clear_mark() { mark = Mark::None; reset_typing(); clamp(); }
+    void clear_mark() { mark = Mark::None; reset_typing(); clamp_row(); }
     void toggle(Mark m) {
         reset_typing();
         if (mark == m) clear_mark();
-        else { mark = m; clamp(); anchor = cursor; }
+        else { mark = m; clamp_row(); anchor = cursor; }
     }
     Scrap copy() const {
         if (mark == Mark::Column) {
@@ -174,7 +175,8 @@ struct Buffer {
             auto start = typing_selection() ? typing_mark->start : cursor;
             auto before = cursor;
             auto o = offset(cursor), length = line_length(cursor.row);
-            size_t padding = cursor.col > length ? cursor.col - length : 0;
+            // Splitting a line in virtual space adds no trailing spaces.
+            size_t padding = cursor.col > length && s.front() != U'\n' ? cursor.col - length : 0;
             size_t count = overwrite && s.find(U'\n') == Text::npos && !padding
                 ? std::min(s.size(), length - cursor.col) : 0;
             Text inserted(padding, U' '); inserted += s;
@@ -196,6 +198,18 @@ struct Buffer {
     }
     void erase(bool backward) {
         size_t o = offset(cursor);
+        // Backspace in virtual space only moves left; the line is unchanged.
+        if (mark == Mark::None && backward && cursor.col > line_length(cursor.row)) { reset_typing(); --cursor.col; return; }
+        // Delete in virtual space pads to the cursor, then joins the next line there.
+        if (mark == Mark::None && !backward && cursor.col > line_length(cursor.row)) {
+            if (cursor.row + 1 >= line_count()) return;
+            edit([&] {
+                auto length = line_length(cursor.row);
+                document.replace(document.line_start(cursor.row) + length, 1, Text(cursor.col - length, U' '));
+                reset_typing();
+            });
+            return;
+        }
         if (mark == Mark::None && ((backward && !o) || (!backward && o == document.length()))) return;
         edit([&] {
             if (mark != Mark::None) erase_mark();
@@ -206,7 +220,7 @@ struct Buffer {
         auto start = document.line_start(cursor.row), length = line_length(cursor.row);
         if (cursor.row + 1 < line_count()) ++length;
         else if (cursor.row) { --start; ++length; }
-        document.replace(start, length, U""); mark = Mark::None; clamp();
+        document.replace(start, length, U""); mark = Mark::None; clamp_row();
     }
     void delete_line() { edit([&] { erase_line_unrecorded(); }); }
     void delete_to_end() {
@@ -225,7 +239,10 @@ struct Buffer {
             edit([&] {
                 if (mark != Mark::None) erase_mark();
                 else if (s.kind == Mark::Line) cursor.col = 0;
-                auto o = offset(cursor); document.replace(o, 0, s.text); cursor = position(o + s.text.size());
+                auto o = offset(cursor), length = line_length(cursor.row);
+                // Like typing, pasting in virtual space pads the line to the cursor.
+                Text text(cursor.col > length ? cursor.col - length : 0, U' '); text += s.text;
+                document.replace(o, 0, text); cursor = position(o + text.size());
             });
             return;
         }
@@ -257,13 +274,16 @@ struct Buffer {
     }
     void horizontal(bool right, bool word) {
         reset_typing();
+        // Left/Right stay on the current line; Right moves on into virtual space.
+        if (!word) {
+            if (right) ++cursor.col;
+            else if (cursor.col) --cursor.col;
+            return;
+        }
         if (mark == Mark::Column) {
-            if (!word || cursor.col >= line_length(cursor.row)) {
+            if (cursor.col >= line_length(cursor.row)) {
                 if (right) ++cursor.col;
-                else if (cursor.col) {
-                    --cursor.col;
-                    if (word) cursor.col = std::min(cursor.col, line_length(cursor.row));
-                }
+                else if (cursor.col) cursor.col = std::min(cursor.col - 1, line_length(cursor.row));
                 return;
             }
             if (!right && !cursor.col) return;
