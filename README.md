@@ -228,8 +228,6 @@ filename and press Enter without using the list.
 
 Relative and absolute paths, `~/` home paths, filenames with spaces, and UTF-8
 filenames are supported. Browsing does not change the editor's working directory.
-Completion reads directory metadata, not the contents of matching files. The list
-uses the same incremental renderer as the editor.
 
 ## Switching panes and help
 
@@ -264,22 +262,13 @@ With one pane, the arrow leaves its text cursor alone.
 The editor's bottom status row shows **F12 Help**, including beside messages.
 Mac keyboards may require Fn+F1 and Fn+F12 for those function keys.
 
-## Screen updates
+## Screen layout
 
 The layout follows the DOS Brief editing screen: a filename in the top border,
 text inside the frame, vertical and horizontal scrollbar indicators, and a single
 bottom line for status, messages and prompts. The existing blue/white editing
 palette, gray status, cyan selection and syntax colors are retained. Scrollbars
 are position indicators; they do not currently respond to mouse input.
-
-The renderer compares cells (text and colors) with the last displayed frame and
-writes only changed spans in one output batch. Arrow movement normally updates
-only the cursor and row/column status. Column marks repaint the added or removed
-selection cells, including virtual spaces. Idle polling emits no terminal output.
-Scrolling, help, resizing and split changes update the areas whose contents
-changed; routine drawing never clears the screen first. Wide glyphs and combining
-marks are kept together when comparing and repainting cells. Returning from the
-shell invalidates the cached display so Brie can repaint it correctly.
 
 ## Large, editable files
 
@@ -303,91 +292,20 @@ buffer and undo history intact. Other keystrokes received during a long operatio
 are queued for afterward. Initial-open cancellation exits the editor; cancelling
 Alt+E leaves the previous buffer open.
 
-The storage design:
+Copy/cut puts the selected region into Brie's internal scrap. Paste can insert
+that scrap into any other open buffer. Use Alt+A/M/L/C to mark, Ctrl+C or Ctrl+X
+to copy/cut, Alt+B to switch buffers, and Ctrl+V to paste. With no mark, copy/cut
+uses the entire current line.
 
-- Initial indexing validates/counts UTF-8 directly in byte pages, normalizes CRLF
-  in place, and copies those bytes into the snapshot. It does not expand the whole
-  input to UTF-32 and encode it again. ASCII runs are checked eight bytes at a time
-  without alignment requirements; non-ASCII scalars still receive strict UTF-8
-  validation. The initial Cartesian tree is built in linear time, allocating each
-  node once. Original pages use the full 64 KiB budget where possible.
-- Immutable UTF-8 pages hold at most 64 KiB. An LRU cache budgets **8 MiB per backing
-  store** for decoded pages and estimated cache overhead. Text is paged on demand;
-  the original file is not mapped into the process address space.
-- A persistent piece tree indexes character and newline counts per subtree.
-  Metadata scales with pages and edits, rather than allocating an object for every
-  line. Line count is constant time; seeking to a line or character follows the
-  tree and inspects a bounded page.
-- Insert/delete operations change tree paths and append changed text. Undo/redo
-  retains shared roots and page references, rather than making full text copies.
-  All versions of a buffer share its backing store and page cache.
-- Search runs a streaming KMP matcher across pieces, including matches spanning
-  page boundaries or newlines. Forward and backward search wrap as before.
-- Replace-all streams into packed new pages in the same store. It does not collect
-  all matches or allocate a node for each occurrence. Dense replacements therefore
-  keep metadata proportional to the output's page count. The change is one undo.
-- Saving streams the current tree through an atomic temporary output file. It does
-  not assemble the entire file in a string. Existing undo history still works
-  after save, including when overwriting the original filename.
-- Rendering requests viewport-sized slices. Even a multi-megabyte single line does
-  not need to be decoded or syntax-colored as one large allocation.
-
-Copy/cut reads **only the selected region** into Brie's internal scrap. Paste can
-insert that scrap into any other open buffer. Use Alt+A/M/L/C to mark, Ctrl+C or
-Ctrl+X to copy/cut, Alt+B to switch buffers, and Ctrl+V to paste. With no mark,
-copy/cut still uses the entire current line. Scrap memory is proportional to what
-you copy, so selecting a gigabyte of text will require a large scrap allocation;
-copying a few log records does not load the surrounding file.
-
-There are resource tradeoffs. Opening performs a full sequential scan and creates
-a private snapshot before editing, so startup time grows with file size and disk
-backing needs roughly the normalized file size in temporary space. This avoids
-later source-file truncations corrupting the buffer or its undo pages. Appends to
-a live log after opening are not automatically followed. The scan captures the
-length at open and rejects truncation during the scan.
-
-The backing store grows with inserted text and replaced output. Bytes belonging
-to discarded edits are reclaimed when the buffer/store closes, not compacted
-in-session. Saving needs a second file's worth of space in the destination
-directory. A whole-file replace appends a new output version to the backing store;
-ordinary small edits append only their changed text. Metadata and undo structures
-remain in RAM, so memory is small relative to the file, rather than a fixed total
-independent of file size and edit history. There is no swap-file recovery yet.
-
-## Indexing performance
-
-An Ubuntu ARM64/GCC 15.2 Release comparison used the same generated, cached log
-files and three runs per version. For a **455 MiB LF log**, median launch-to-first-
-usable-editor-frame time fell from **2.89 s to 0.086 s** (about 34×). The full initial
-line count was checked in both versions. These are synthetic cached-file results;
-physical reads and temporary-file storage can dominate a cold open. The loader
-still scans and validates every input byte and preserves an independent snapshot.
-
-A separate index-only benchmark (including first text access) measured:
-
-| Fixture | Previous median | Optimized median |
-| --- | ---: | ---: |
-| 455 MiB ASCII/LF log | 3.40 s | 0.084 s |
-| 64 MiB ASCII/CRLF log | 0.472 s | 0.015 s |
-| 64 MiB UTF-8 log | 0.407 s | 0.018 s |
-
-Build the optional standalone benchmark to measure your own file. It does not
-change that file; it opens it using the normal snapshot/indexing path:
-
-```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBRIE_BUILD_BENCHMARKS=ON
-cmake --build build --target brie_index_bench -j
-./build/brie_index_bench /path/to/large.log 3
-```
-
-Each JSON output line reports wall time, CPU time, exact line/character counts,
-and the process's peak RSS. Peak RSS is cumulative across runs and excludes the
-OS page cache and temporary-filesystem storage. Benchmark fixtures and generated
-reports are not required to build the editor.
+Opening takes a private snapshot of the file, so disk backing needs roughly the
+file's size in temporary space, and saving needs a second copy's worth of space in
+the destination directory. Changes made to the file by other programs after it is
+opened (such as appends to a live log) are not followed. There is no swap-file
+recovery yet.
 
 ## Files and implementation
 
-UTF-8 pages are decoded to Unicode scalar values on demand. Tabs use eight-column
+Files are UTF-8 text. Tabs use eight-column
 stops in the visible text area. Saving preserves LF versus CRLF and the presence
 or absence of a final newline. Invalid UTF-8 and NUL-containing binary files are
 rejected during the initial scan. Wide-character width uses the active locale.
@@ -413,12 +331,12 @@ configurable bindings and an OS clipboard bridge are not implemented.
 
 Source layout:
 
-- `src/document.hpp`: paged backing store, LRU cache, persistent piece tree,
-  UTF-8 conversion, streaming indexing/search/replacement.
-- `src/editor.hpp`: mark geometry, scrap, history, commands, streaming file save.
+- `src/document.hpp`: paged backing store, piece tree, UTF-8 conversion,
+  indexing, search and replacement.
+- `src/editor.hpp`: mark geometry, scrap, history, commands and file save.
 - `src/terminal.hpp`: terminal lifecycle, input decoding and cancellation queuing.
 - `src/terminal_setup.hpp`: optional macOS Terminal.app profile configuration.
-- `src/screen.hpp`: styled cell frames and incremental terminal output.
+- `src/screen.hpp`: styled cell frames and terminal output.
 - `src/panes.hpp`: nested directional split layout, spatial navigation and closing.
 - `src/file_completion.hpp`: prefix matching, path expansion and file-list navigation.
 - `src/main.cpp`: layout, prompts, panes and Brief command dispatch.
@@ -426,12 +344,11 @@ Source layout:
 - `tests/document.cpp`: randomized storage tests, cancellation and large-file checks.
 - `tests/terminal.py`: basic pseudoterminal integration checks in both storage modes.
 - `tests/paged_terminal.py`: huge-line editing and copying between buffers.
-- `tests/screen.cpp`: incremental output, wide glyphs and invalidation.
+- `tests/screen.cpp`: terminal output, wide glyphs and invalidation.
 - `tests/panes.cpp`: directional layout, neighbors, closing and resize geometry.
 - `tests/splits_terminal.py`: F3 directions, nested panes and terminal rendering.
-- `tests/rendering_terminal.py`: terminal output volume, idle behavior, selection
-  updates, frame layout and resizing.
-- `tests/vt.py`: terminal screen model used to verify partial redraws.
+- `tests/rendering_terminal.py`: screen updates, selection, frame layout and resizing.
+- `tests/vt.py`: terminal screen model used by the terminal tests.
 - `tests/file_completion.cpp`: filename matching and path handling.
 - `tests/completion_terminal.py`: Alt+E browsing, selection and cancellation.
 
@@ -442,19 +359,14 @@ cmake --build build -j
 ctest --test-dir build --output-on-failure
 ```
 
-Python 3 enables terminal integration tests. Storage tests compare randomized
-edits and saved tree roots with a reference string, exercise page-boundary UTF-8
-and CRLF, forward/backward search, dense replacement, paging after growth, and
-operation cancellation, strict fast-path UTF-8 validation, CRLF split boundaries,
-exact newline counting, source truncation and append-during-index behavior. macOS profile setup tests use in-memory dictionaries and
-do not modify your Terminal preferences.
+Python 3 enables terminal integration tests. macOS profile setup tests use
+in-memory dictionaries and do not modify your Terminal preferences.
 
 The optional gigabyte test creates and removes a real file slightly larger than
 1 GiB, with about 15.8 million lines. Allow several GiB of free temporary disk
 space. It searches through the file, edits the middle and end, exercises undo/redo,
 copies a small selection to a different buffer, and streams a save over the
-source. It verifies peak RSS stays below 160 MiB and prints measured memory and
-timings. It is disabled by default:
+source. It is disabled by default:
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBRIE_LARGE_TESTS=ON
