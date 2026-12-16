@@ -30,6 +30,10 @@ inline Event sequence(std::string s) {
   else if(code==57409)e.ch=U'.'; else if(code==57410)e.ch=U'/';
   else if(code==57411)e.key=KeypadUndo; else if(code==57412)e.key=KeypadCut; else if(code==57413)e.key=KeypadCopy;
   else if(code==57414)e.key=Enter; else if(code==57415)e.ch=U'='; else if(code==57416)e.ch=U',';
+  else if(code>=57417 && code<=57426) { // Kitty keypad navigation (Num Lock off)
+   static const int keys[]={Left,Right,Up,Down,PageUp,PageDown,Home,End,Insert,Delete};
+   e.key=keys[code-57417];
+  }
   return e;
  }
  // Terminal.app sends 25~ for Shift+F5 in some profiles; nsterm/rxvt use 31~.

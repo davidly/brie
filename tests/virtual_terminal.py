@@ -43,6 +43,10 @@ with tempfile.TemporaryDirectory() as folder:
     p = subprocess.Popen([sys.argv[1], src], stdin=slave, stdout=slave, stderr=slave, env=env)
     try:
         read(master, b'Line: 1/3  Col: 1', 3)
+        # Kitty keypad arrows must move the cursor without inserting private-use text.
+        for code, row, col in [(57418, 1, 2), (57420, 2, 2), (57419, 1, 2), (57417, 1, 1)]:
+            os.write(master, f'\x1b[{code}u'.encode())
+            read(master, f'Line: {row}/3  Col: {col}'.encode(), 2)
         os.write(master, b'\x1b[C' * 5)
         read(master, b'Line: 1/3  Col: 6', 2); read(master)
         assert (screen.row, screen.col) == (1, 6), 'cursor should render past the end of the line'

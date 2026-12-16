@@ -109,6 +109,10 @@ int main(){try{
  check(sequence("31;5~").key==F5&&sequence("31;5~").ctrl&&sequence("31;5~").shift,"legacy Shift+F5 retains modifiers");
  check(sequence("k").key==KeypadCopy&&sequence("m").key==KeypadCut&&sequence("j").key==KeypadUndo,"application keypad operators");
  check(sequence("57413u").key==KeypadCopy&&sequence("57411u").key==KeypadUndo,"kitty keypad operators");
+ check(sequence("57417u").key==Left&&sequence("57418u").key==Right&&sequence("57419u").key==Up&&sequence("57420u").key==Down,"kitty keypad arrows");
+ check(sequence("57421u").key==PageUp&&sequence("57422u").key==PageDown&&sequence("57423u").key==Home&&sequence("57424u").key==End,"kitty keypad paging");
+ check(sequence("57425u").key==Insert&&sequence("57426u").key==Delete,"kitty keypad insert/delete");
+ check(sequence("57417;5:2u").key==Left&&sequence("57417;5:2u").ctrl&&sequence("57417;5:3u").key==None,"kitty keypad modified repeat and release");
  check(sequence("p").ch==U'0'&&sequence("M").key==Enter,"application keypad text");
  bool rejected=false;try{decode(std::string("\xc0\xaf",2));}catch(...){rejected=true;}check(rejected,"reject overlong UTF-8");
  Buffer edge;edge.insert(U"abc");edge.cursor={0,3};edge.erase(false);check(edge.text()==U"abc","EOF delete");edge.cursor={0,0};edge.erase(true);check(edge.text()==U"abc","BOF backspace");edge.mark=Mark::Line;edge.anchor=edge.cursor;edge.erase(false);check(edge.line_count()==1&&edge.text().empty(),"whole buffer selection deletion");
