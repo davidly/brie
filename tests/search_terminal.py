@@ -74,6 +74,20 @@ for paged in [False, True]:
             assert 'Case-insensitive search' in screen.text, screen.text
             send(b'\x1b[31~')
             at(3)
+            # F5 recalls the query. Typing replaces it, but arrows enter editing mode.
+            send(b'\x1b[15~')
+            assert 'Search: one' in screen.text
+            send(b'two\r')
+            assert 'Found: two' in screen.text and 'Line: 2/6' in screen.text
+            send(b'\x1b[15~\x1b[C!')
+            assert 'Search: two!' in screen.text
+            send(b'\x1b')  # Cancelling preserves the accepted query.
+            send(b'\x1b[15~\x1b[D\x1b[D\x1b[C')
+            assert screen.col == len('Search: tw') and 'Search: two' in screen.text
+            send(b'\x7f\x1b[3~hree\r')
+            assert 'Found: three' in screen.text and 'Line: 4/6' in screen.text
+            send(b'\x1b[15~\x1b[200~one\x1b[201~\r')
+            at(5)
             send(b'\x1bx')
             process.wait(timeout=3)
             assert process.returncode == 0

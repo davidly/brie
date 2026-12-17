@@ -75,10 +75,15 @@ with tempfile.TemporaryDirectory() as folder:
         assert screen.text.count('one.txt') >= 2, 'cycle only the focused pane'
         send(master, screen, b'\x1bOS\x1b[A\x1bu')  # F4+Up closes other pane; undo X
         assert 'XFIRST BUFFER' not in screen.text and 'FIRST BUFFER' in screen.text
-        send(master, screen, b'\x1bw\x1bn\x1bw\x1bx')
+        send(master, screen, b'Z\x1bx')
+        assert 'exit with 2 saved buffers modified? (Y/N/W)' in screen.text
+        send(master, screen, b'N')
+        assert p.poll() is None and 'exit with' not in screen.text
+        assert paths[0].read_text() == 'FIRST BUFFER\n' and paths[1].read_text() == 'SECOND BUFFER\n'
+        send(master, screen, b'\x11w')  # Ctrl+Q, write all and exit without Enter
         p.wait(timeout=3)
         assert p.returncode == 0 and termios.tcgetattr(slave) == before
-        assert paths[0].read_text() == 'FIRST BUFFER\n'
+        assert paths[0].read_text() == 'ZFIRST BUFFER\n'
         assert paths[1].read_text() == 'FSECOND BUFFER\n'
     finally:
         if p.poll() is None:
@@ -97,7 +102,11 @@ with tempfile.TemporaryDirectory() as folder:
         drain(master, screen, 1)
         send(master, screen, b'abc\x1ba\x1b[D\x1bn\x1b-')
         assert 'abc' in screen.text and 'MARK-A' in screen.text and 'Col: 3' in screen.text
-        send(master, screen, b'\x1bxn\r')
+        send(master, screen, b'\x1bxW')
+        assert 'Write file:' in screen.text
+        send(master, screen, b'\x1b')
+        assert p.poll() is None and 'abc' in screen.text
+        send(master, screen, b'\x1bxy')
         p.wait(timeout=3)
         assert p.returncode == 0
     finally:

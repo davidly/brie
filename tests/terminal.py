@@ -46,16 +46,18 @@ with tempfile.TemporaryDirectory() as folder:
         drain(master)
         os.write(master, b'\x1bx')
         drain(master)
-        assert 'Save ' in screen.text
+        assert 'exit with 1 saved buffers modified? (Y/N/W)' in screen.text
         os.write(master, b'\x1b')
         drain(master)
         assert p.poll() is None, 'cancel should keep the editor running'
         os.write(master, b'\x1bx')
         drain(master)
-        os.write(master, b'n\r')
+        os.write(master, b'Y')
         drain(master)
         p.wait(timeout=3)
         assert p.returncode == 0
+        with open(file, 'rb') as f:
+            assert f.read() == b'int main() {\n    return 0;\n}\n'
         assert termios.tcgetattr(slave) == before, 'terminal settings were not restored'
     finally:
         if p.poll() is None:

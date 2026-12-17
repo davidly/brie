@@ -43,6 +43,10 @@ with tempfile.TemporaryDirectory() as folder:
     p = subprocess.Popen([sys.argv[1], src], stdin=slave, stdout=slave, stderr=slave, env=env)
     try:
         read(master, b'Line: 1/3  Col: 1', 3)
+        os.write(master, b'\x1b[57422;5u')  # Ctrl+keypad Page Down
+        read(master, b'Line: 3/3  Col: 7', 2)
+        os.write(master, b'\x1b[57421;5u')
+        read(master, b'Line: 1/3  Col: 1', 2)
         # Kitty keypad arrows must move the cursor without inserting private-use text.
         for code, row, col in [(57418, 1, 2), (57420, 2, 2), (57419, 1, 2), (57417, 1, 1)]:
             os.write(master, f'\x1b[{code}u'.encode())

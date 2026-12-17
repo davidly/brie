@@ -120,7 +120,10 @@ Insert keys. Cmd+C/V are controlled by the terminal, not Brie.
 ## Keys
 
 F12 opens a scrollable reference inside the editor. Esc cancels a prompt or clears
-a mark. Alt+X and Ctrl+Q prompt about each modified buffer before exiting.
+a mark. Alt+X and Ctrl+Q ask once about all modified buffers. Press Y to exit
+and discard changes, N or Esc to keep editing, or W to write all modified buffers
+and exit. Each choice takes effect immediately without Enter. Brie asks for a
+filename for an unnamed buffer. Cancelling a save keeps the editor open.
 
 | Action | Brief key | Laptop alternative |
 | --- | --- | --- |
@@ -171,7 +174,8 @@ those characters; use Ctrl+C/X or Alt+U instead.
 
 Successive Home presses go to line start, top of the visible pane, then file
 start. End goes to line end, bottom of the pane, then file end. Another command
-resets the sequence. Ctrl+Home/End goes directly to the file boundaries.
+resets the sequence. Ctrl+Home and Ctrl+End jump to the top and bottom of the
+visible pane. Ctrl+Page Up and Ctrl+Page Down jump to the start and end of the file.
 Ctrl+Left/Right moves by word.
 
 As in Brief, the cursor can move past the end of any line. Left/Right stay on
@@ -197,6 +201,9 @@ Ctrl+V/Insert scrap pasting still replaces a mark. Copy clears the mark;
 cut removes it. Copy/cut without a mark uses the whole line. Line scraps paste at
 the beginning of the current line. Column scraps paste as a rectangle and pad
 short destination lines with spaces. The scrap is internal and shared by buffers.
+
+F5 shows the previous search. Press Enter to reuse it, start typing or paste to
+replace it, or press Left or Right to edit it in place.
 
 Search starts in literal, case-sensitive mode and wraps around the file. A new
 forward search includes the cursor position. Search next starts after the cursor;

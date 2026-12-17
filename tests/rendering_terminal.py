@@ -48,6 +48,13 @@ with tempfile.TemporaryDirectory() as folder:
         assert 'BRIE' in ''.join(c[0] for c in screen.cells[-1])
         assert b'\x1b[2J' not in data
         assert drain(master, .3) == b'', 'idle editor must produce no terminal writes'
+        # A 24-row terminal has 21 text rows. Scroll once so neither pane edge is a file edge.
+        for keys, line, col in [(b'\x1b[6~', 22, 1), (b'\x1b[1;5H' * 3, 2, 1),
+                                (b'\x1b[1;5F' * 3, 22, len('November 22, 2025 from x64os - a line of sample text') + 1),
+                                (b'\x1b[6;5~', 81, 1), (b'\x1b[5;5~', 1, 1)]:
+            os.write(master, keys)
+            drain(master)
+            assert f'Line: {line}/81  Col: {col} ' in screen.text, screen.text
         initial = [row[:] for row in screen.cells]
         os.write(master, b'\x1b[C')
         ordinary = drain(master)
