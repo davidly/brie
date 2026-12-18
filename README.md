@@ -356,6 +356,7 @@ Source layout:
 - `tests/splits_terminal.py`: F3 directions, nested panes and terminal rendering.
 - `tests/rendering_terminal.py`: screen updates, selection, frame layout and resizing.
 - `tests/vt.py`: terminal screen model used by the terminal tests.
+- `tests/harness.py`: runs Brie for the terminal tests, through `tests/unix_pty.py` on macOS and Linux and `tests/conpty.py` on Windows.
 - `tests/file_completion.cpp`: filename matching and path handling.
 - `tests/completion_terminal.py`: Alt+E browsing, selection and cancellation.
 
@@ -366,7 +367,10 @@ cmake --build build -j
 ctest --test-dir build --output-on-failure
 ```
 
-Python 3 enables terminal integration tests. macOS profile setup tests use
+`./smoke.sh` and `smoke.bat` build Brie in a separate directory and run these tests.
+
+Python 3 enables terminal integration tests. On Windows they use a pseudoconsole
+(ConPTY), which needs Windows 10 version 2004 or later. macOS profile setup tests use
 in-memory dictionaries and do not modify your Terminal preferences.
 
 The optional gigabyte test creates and removes a real file slightly larger than

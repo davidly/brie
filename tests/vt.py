@@ -8,7 +8,7 @@ class VTScreen:
     def __init__(self, width, height):
         self.width, self.height = width, height
         self.row = self.col = 0
-        self.style = (0, 37, 44)
+        self.style = (0, 37, 44)  # bold, foreground, background
         self.cells = [[(' ', self.style) for _ in range(width)] for _ in range(height)]
         self.pending = ''
         self.decoder = codecs.getincrementaldecoder('utf-8')('replace')
@@ -23,6 +23,23 @@ class VTScreen:
         self.cells += [[(' ', self.style) for _ in range(width)] for _ in range(max(0, height - len(self.cells)))]
         self.width, self.height = width, height
 
+    def set_style(self, values):
+        bold, foreground, background = self.style
+        for value in values:
+            if value == 0:
+                bold, foreground, background = 0, 39, 49
+            elif value in (1, 22):
+                bold = int(value == 1)
+            elif 30 <= value <= 39:
+                foreground = value
+            elif 40 <= value <= 49:
+                background = value
+        self.style = (bold, foreground, background)
+
+    def erase(self, row, start, end):
+        for x in range(start, min(end, self.width)):
+            self.cells[row][x] = (' ', self.style)
+
     def feed(self, data):
         self.pending += self.decoder.decode(data)
         while self.pending:
@@ -30,6 +47,12 @@ class VTScreen:
             if ch == '\x1b':
                 if len(self.pending) < 2:
                     return
+                if self.pending[1] == ']':  # Title or other OSC string
+                    match = re.search('\x07|\x1b\\\\', self.pending)
+                    if not match:
+                        return
+                    self.pending = self.pending[match.end():]
+                    continue
                 if self.pending[1] != '[':
                     self.pending = self.pending[2:]
                     continue
@@ -45,16 +68,34 @@ class VTScreen:
                     self.row = max(0, min(self.height - 1, (values[0] or 1) - 1))
                     self.col = max(0, min(self.width - 1, (values[1] if len(values) > 1 else 1) - 1))
                 elif command == 'm':
-                    self.style = tuple(values)
-                elif command == 'J' and values[0] == 2:
-                    self.cells = [[(' ', self.style) for _ in range(self.width)] for _ in range(self.height)]
+                    self.set_style(values)
+                elif command == 'J':
+                    if values[0] == 0:
+                        self.erase(self.row, self.col, self.width)
+                    for y in range(self.row + 1 if values[0] == 0 else 0,
+                                   self.row if values[0] == 1 else self.height):
+                        self.erase(y, 0, self.width)
+                    if values[0] == 1:
+                        self.erase(self.row, 0, self.col + 1)
                 elif command == 'K':
-                    for x in range(self.col, self.width):
-                        self.cells[self.row][x] = (' ', self.style)
+                    self.erase(self.row, self.col if values[0] == 0 else 0,
+                               self.col + 1 if values[0] == 1 else self.width)
+                elif command == 'X':
+                    self.erase(self.row, self.col, self.col + (values[0] or 1))
+                elif command in 'ABCD':
+                    distance = values[0] or 1
+                    if command in 'AB':
+                        self.row += distance if command == 'B' else -distance
+                        self.row = max(0, min(self.height - 1, self.row))
+                    else:
+                        self.col += distance if command == 'C' else -distance
+                        self.col = max(0, min(self.width - 1, self.col))
                 continue
             self.pending = self.pending[1:]
             if ch == '\r':
                 self.col = 0
+            elif ch == '\b':
+                self.col = max(0, self.col - 1)
             elif ch == '\n':
                 self.row = min(self.height - 1, self.row + 1)
             elif ch >= ' ':
